@@ -85,3 +85,17 @@ export const getIconForDevice = (type: string): React.ReactNode => {
     
     return <Zap className={className} />;
 }
+
+/** Color of the round device icon when the device is on (Apple Home–style tints). */
+export const getDeviceTint = (type: string): string => {
+    const t = type.toLowerCase();
+    if (t.includes('light')) return '#FF9F0A';
+    if (t.includes('thermostat')) return '#0A84FF';
+    if (t.includes('fan') || t.includes('air') || t.includes('humidifier') || t.includes('purifier')) return '#30B0C7';
+    if (t.includes('socket') || t.includes('switch')) return '#30D158';
+    if (t.includes('kettle') || t.includes('coffee') || t.includes('cooking')) return '#FF9F0A';
+    if (t.includes('tv') || t.includes('media')) return '#5E5CE6';
+    if (t.includes('camera')) return '#FF453A';
+    if (t.includes('sensor') || t.includes('smart_meter')) return '#32ADE6';
+    return 'var(--accent)';
+};

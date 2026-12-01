@@ -1,6 +1,7 @@
 import React from 'react';
 import { YandexGroup, YandexDevice } from '../types/index';
-import { DeviceCard } from './cards/DeviceCard';
+import { DeviceCardAdapter } from './cards/DeviceCardAdapter';
+import { DeviceGrid } from './cards/DeviceGrid';
 import { useDashboardContext } from '../contexts/DashboardContext';
 import { UseDashboardStateReturn } from '../hooks/useDashboardState';
 
@@ -27,19 +28,20 @@ export const DashboardGroupView: React.FC<DashboardGroupViewProps> = ({
     if (groupDevices.length === 0) return <div className="empty-state"><p>В этой группе нет устройств</p></div>;
 
     return (
-        <div className="device-grid">
-            {groupDevices.map(dev => (
-                    <DeviceCard
-                        key={dev.id}
-                        device={dev}
-                        onToggle={ctx.onToggleDevice}
-                        isFavorite={ctx.favoriteDeviceIds.includes(dev.id)}
-                        onToggleFavorite={ctx.onToggleDeviceFavorite}
-                        onOpenSettings={state.handleOpenDeviceSettings}
-                        onOpenCameraStream={state.openCameraStream}
-                        sensorDisplayConfig={state.sensorDisplayConfig}
-                    />
-                ))}
-        </div>
+        <DeviceGrid
+            devices={groupDevices}
+            renderDevice={dev => (
+                <DeviceCardAdapter
+                    key={dev.id}
+                    device={dev}
+                    onToggle={ctx.onToggleDevice}
+                    isFavorite={ctx.favoriteDeviceIds.includes(dev.id)}
+                    onToggleFavorite={ctx.onToggleDeviceFavorite}
+                    onOpenSettings={state.handleOpenDeviceSettings}
+                    onOpenCameraStream={state.openCameraStream}
+                    sensorDisplayConfig={state.sensorDisplayConfig}
+                />
+            )}
+        />
     );
 };

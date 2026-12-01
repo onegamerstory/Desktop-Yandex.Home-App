@@ -49,6 +49,8 @@ interface CameraStreamModalProps {
   onPrivacyChanged?: () => void;
 }
 
+const CAMERA_INFO_KEY = 'camera:infoBadge';
+
 export const CameraStreamModal: React.FC<CameraStreamModalProps> = ({
   device,
   isOpen,
@@ -88,6 +90,13 @@ export const CameraStreamModal: React.FC<CameraStreamModalProps> = ({
   const [reconnectNotice, setReconnectNotice] = useState<string | null>(null);
   const [selectedQuality, setSelectedQuality] = useState<QualityPreset>(QUALITY_PRESETS[0]);
   const [showQualityMenu, setShowQualityMenu] = useState(false);
+  const [showInfo, setShowInfo] = useState(() => {
+    try { return localStorage.getItem(CAMERA_INFO_KEY) !== 'hidden'; } catch { return true; }
+  });
+  const toggleInfo = () => setShowInfo(prev => {
+    try { localStorage.setItem(CAMERA_INFO_KEY, prev ? 'hidden' : 'shown'); } catch { /* ignore */ }
+    return !prev;
+  });
   const [isPictureInPicture, setIsPictureInPicture] = useState(false);
   const [showFreezeFrame, setShowFreezeFrame] = useState(false);
   const pipSupported = typeof document !== 'undefined' && document.pictureInPictureEnabled;
@@ -852,186 +861,108 @@ export const CameraStreamModal: React.FC<CameraStreamModalProps> = ({
     return null;
   }
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
-      <div className="bg-white dark:bg-surface border border-gray-200 dark:border-white/10 rounded-2xl shadow-2xl w-full max-w-4xl">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-gray-200 dark:border-white/10 rounded-t-2xl">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="p-2 rounded-full bg-[#176f91]/10 dark:bg-primary/20">
-              <Video className="w-5 h-5 text-[#176f91] dark:text-primary" />
-            </div>
-            <div className="min-w-0">
-              <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100 truncate">
-                {cameraDevice.name}
-              </h2>
-              <p className="text-xs text-gray-500 dark:text-slate-400">
-                {privacyEnabled
-                  ? 'Режим приватности включён'
-                  : streamProtocol
-                    ? `Протокол: ${streamProtocol.toUpperCase()}`
-                    : 'Получение видеопотока...'}
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2">
-            {showPrivacyButton && (
-              <button
-                onClick={handleTogglePrivacy}
-                disabled={isLoading || isTogglingPrivacy}
-                className={`hidden sm:inline-flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium transition-colors disabled:opacity-50 ${
-                  privacyEnabled
-                    ? 'bg-amber-50 dark:bg-amber-500/10 text-amber-700 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-500/20'
-                    : 'bg-gray-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-gray-200 dark:hover:bg-slate-700'
-                }`}
-                title={privacyEnabled ? 'Отключить режим приватности' : 'Включить режим приватности'}
-              >
-                {isTogglingPrivacy ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : privacyEnabled ? (
-                  <Eye className="w-4 h-4" />
-                ) : (
-                  <EyeOff className="w-4 h-4" />
-                )}
-                {privacyEnabled ? 'Отключить приватность' : 'Включить приватность'}
-              </button>
-            )}
-            {pipSupported && (
-              <button
-                onClick={() => { void handleTogglePictureInPicture(); }}
-                disabled={isLoading || !streamProtocol}
-                className={`p-2 rounded-lg transition-colors disabled:opacity-50 ${
-                  isPictureInPicture
-                    ? 'text-[#176f91] dark:text-primary bg-[#176f91]/10 dark:bg-primary/20'
-                    : 'text-gray-500 dark:text-slate-400 hover:bg-gray-100 dark:hover:bg-slate-700'
-                }`}
-                title={isPictureInPicture ? 'Закрыть окно поверх других' : 'Окно поверх других приложений'}
-              >
-                <PictureInPicture2 className="w-5 h-5" />
-              </button>
-            )}
-            <button
-              onClick={() => videoRef.current?.requestFullscreen?.()}
-              disabled={isLoading || !streamProtocol}
-              className="p-2 rounded-lg text-gray-500 dark:text-slate-400 hover:bg-gray-100 dark:hover:bg-slate-700 transition-colors disabled:opacity-50"
-              title="Полноэкранный режим"
-            >
-              <Maximize2 className="w-5 h-5" />
-            </button>
-            <button
-              onClick={loadStream}
-              disabled={isLoading || isTogglingPrivacy}
-              className="p-2 rounded-lg text-gray-500 dark:text-slate-400 hover:bg-gray-100 dark:hover:bg-slate-700 transition-colors disabled:opacity-50"
-              title="Обновить поток"
-            >
-              <RefreshCw className={`w-5 h-5 ${isLoading ? 'animate-spin' : ''}`} />
-            </button>
-            <button
-              onClick={onClose}
-              className="p-2 rounded-lg text-gray-500 dark:text-slate-400 hover:bg-gray-100 dark:hover:bg-slate-700 transition-colors"
-              title="Закрыть"
-            >
-              <X className="w-5 h-5" />
-            </button>
-          </div>
-        </div>
+  const statusText = privacyEnabled
+    ? 'Режим приватности включён'
+    : streamProtocol
+      ? `В эфире · Протокол: ${streamProtocol.toUpperCase()}`
+      : 'Получение видеопотока...';
 
-        <div className="relative w-full aspect-video overflow-hidden rounded-b-2xl bg-black">
-          <video
-            ref={stagingVideoRef}
-            className="hidden"
-            playsInline
-            muted
-            aria-hidden
-          />
-          <video
-            ref={videoRef}
-            className="block h-full w-full object-contain"
-            controls
-            playsInline
-            autoPlay
-          />
+  return (
+    <div className="sheet-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
+      <section className="camera-sheet" role="dialog" aria-modal="true" aria-label={cameraDevice.name}>
+        <div className="camera-stage">
+          <video ref={stagingVideoRef} className="hidden" playsInline muted aria-hidden />
+          <video ref={videoRef} className="camera-video" controls playsInline autoPlay />
           <canvas
             ref={freezeCanvasRef}
-            className={`absolute inset-0 h-full w-full object-contain pointer-events-none ${showFreezeFrame ? 'z-[5]' : 'hidden'}`}
+            className={`camera-video camera-freeze ${showFreezeFrame ? 'is-visible' : 'hidden'}`}
           />
 
           {isLoading && (
-            <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/70 text-white">
-              <Loader2 className="w-10 h-10 animate-spin" />
-              <p className="text-sm">Подключение к камере...</p>
+            <div className="camera-overlay">
+              <Loader2 className="camera-overlay-icon animate-spin" />
+              <p>Подключение к камере...</p>
             </div>
           )}
 
-          {/* Quality selector — shown only when WebRTC stream is active */}
-          {streamProtocol === 'webrtc' && !isLoading && !error && (
-            <div ref={qualityMenuRef} className="absolute top-3 right-3 z-10">
-              <button
-                onClick={() => setShowQualityMenu(v => !v)}
-                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-black/60 hover:bg-black/80 text-white text-xs font-medium backdrop-blur-sm transition-colors"
-                title="Качество видео"
-              >
-                <Settings2 className="w-3.5 h-3.5" />
-                {selectedQuality.label}
-              </button>
-              {showQualityMenu && (
-                <div className="absolute top-full right-0 mt-1 min-w-[90px] bg-black/80 backdrop-blur-sm rounded-lg overflow-hidden shadow-xl border border-white/10">
-                  {QUALITY_PRESETS.map((preset) => (
-                    <button
-                      key={preset.label}
-                      onClick={() => handleQualityChange(preset)}
-                      className={`w-full px-3 py-2 text-xs text-left transition-colors ${
-                        selectedQuality.label === preset.label
-                          ? 'bg-[#176f91] dark:bg-primary text-white font-semibold'
-                          : 'text-white/80 hover:bg-white/10'
-                      }`}
-                    >
-                      {preset.label}
-                    </button>
-                  ))}
-                </div>
+          {/* Top-right overlay: quality + collapsible info badge (kept away from the camera's own timestamp) */}
+          <div className="camera-topbar">
+            {streamProtocol === 'webrtc' && !isLoading && !error && (
+              <div ref={qualityMenuRef} className="camera-quality">
+                <button
+                  type="button"
+                  onClick={() => setShowQualityMenu(v => !v)}
+                  className="camera-btn glass-overlay"
+                  title="Качество видео"
+                  aria-haspopup="menu"
+                  aria-expanded={showQualityMenu}
+                >
+                  <Settings2 />
+                  {selectedQuality.label}
+                </button>
+                {showQualityMenu && (
+                  <div className="camera-quality-menu glass-overlay" role="menu">
+                    {QUALITY_PRESETS.map((preset) => (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={selectedQuality.label === preset.label}
+                        onClick={() => handleQualityChange(preset)}
+                        className={selectedQuality.label === preset.label ? 'is-selected' : ''}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+            <button
+              type="button"
+              className={`camera-badge glass-overlay ${showInfo ? '' : 'is-collapsed'}`}
+              onClick={toggleInfo}
+              title={showInfo ? 'Скрыть информацию' : `${cameraDevice.name} · ${statusText}`}
+              aria-label={showInfo ? 'Скрыть информацию о камере' : 'Показать информацию о камере'}
+              aria-expanded={showInfo}
+            >
+              {showInfo && (
+                <span className="camera-badge-text">
+                  <span className="camera-badge-title">{cameraDevice.name}</span>
+                  <span className="camera-badge-sub">
+                    {streamProtocol && !privacyEnabled && <span className="live-dot" aria-hidden="true" />}
+                    {statusText}
+                  </span>
+                </span>
               )}
-            </div>
-          )}
+              <span className="chip-icon chip-icon-lg" style={{ background: '#FF453A' }}><Video /></span>
+            </button>
+          </div>
 
           {reconnectNotice && !error && (
-            <div className="absolute bottom-3 left-3 right-3 flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-slate-900/90 text-white text-xs text-center">
-              <Loader2 className="w-4 h-4 shrink-0 animate-spin" />
+            <div className="camera-notice">
+              <Loader2 className="animate-spin" />
               <span>{reconnectNotice}</span>
             </div>
           )}
 
           {privacyNotice && !error && !isLoading && !reconnectNotice && (
-            <div className="absolute bottom-3 left-3 right-3 px-3 py-2 rounded-lg bg-amber-500/90 text-white text-xs text-center">
-              {privacyNotice}
-            </div>
+            <div className="camera-notice is-warning">{privacyNotice}</div>
           )}
 
           {error && !isLoading && (
-            <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/80 text-white px-6 text-center">
-              <AlertCircle className="w-10 h-10 text-red-400" />
-              <p className="text-sm">{error}</p>
-              {privacyNotice && (
-                <p className="text-xs text-amber-200">{privacyNotice}</p>
-              )}
-              <div className="flex flex-wrap items-center justify-center gap-2 mt-2">
+            <div className="camera-overlay">
+              <AlertCircle className="camera-overlay-icon is-error" />
+              <p className="camera-overlay-title">{error}</p>
+              {privacyNotice && <p className="camera-overlay-sub">{privacyNotice}</p>}
+              <div className="camera-overlay-actions">
                 {showPrivacyButton && privacyEnabled && (
-                  <button
-                    onClick={handleTogglePrivacy}
-                    disabled={isTogglingPrivacy}
-                    className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-600 text-sm font-medium disabled:opacity-50"
-                  >
-                    {isTogglingPrivacy ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                    ) : (
-                      <Eye className="w-4 h-4" />
-                    )}
+                  <button type="button" onClick={handleTogglePrivacy} disabled={isTogglingPrivacy} className="camera-btn is-light">
+                    {isTogglingPrivacy ? <Loader2 className="animate-spin" /> : <Eye />}
                     Отключить приватность
                   </button>
                 )}
-                <button
-                  onClick={loadStream}
-                  className="px-4 py-2 rounded-lg bg-[#176f91] dark:bg-primary hover:bg-[#145a72] dark:hover:bg-primary-hover text-white text-sm font-medium"
-                >
+                <button type="button" onClick={loadStream} className="camera-btn is-light">
                   Повторить
                 </button>
               </div>
@@ -1039,7 +970,58 @@ export const CameraStreamModal: React.FC<CameraStreamModalProps> = ({
           )}
         </div>
 
-      </div>
+        <div className="camera-toolbar">
+          {showPrivacyButton && (
+            <button
+              type="button"
+              onClick={handleTogglePrivacy}
+              disabled={isLoading || isTogglingPrivacy}
+              className={`camera-btn ${privacyEnabled ? 'is-light' : ''}`}
+              title={privacyEnabled ? 'Отключить режим приватности' : 'Включить режим приватности'}
+            >
+              {isTogglingPrivacy ? <Loader2 className="animate-spin" /> : privacyEnabled ? <Eye /> : <EyeOff />}
+              {privacyEnabled ? 'Отключить приватность' : 'Включить приватность'}
+            </button>
+          )}
+          <span className="camera-toolbar-spacer" />
+          {pipSupported && (
+            <button
+              type="button"
+              onClick={() => { void handleTogglePictureInPicture(); }}
+              disabled={isLoading || !streamProtocol}
+              className={`camera-btn camera-btn-icon ${isPictureInPicture ? 'is-light' : ''}`}
+              title={isPictureInPicture ? 'Закрыть окно поверх других' : 'Окно поверх других приложений'}
+              aria-label={isPictureInPicture ? 'Закрыть окно поверх других' : 'Окно поверх других приложений'}
+            >
+              <PictureInPicture2 />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => videoRef.current?.requestFullscreen?.()}
+            disabled={isLoading || !streamProtocol}
+            className="camera-btn camera-btn-icon"
+            title="Полноэкранный режим"
+            aria-label="Полноэкранный режим"
+          >
+            <Maximize2 />
+          </button>
+          <button
+            type="button"
+            onClick={loadStream}
+            disabled={isLoading || isTogglingPrivacy}
+            className="camera-btn camera-btn-icon"
+            title="Обновить поток"
+            aria-label="Обновить поток"
+          >
+            <RefreshCw className={isLoading ? 'animate-spin' : ''} />
+          </button>
+          <span className="camera-toolbar-divider" aria-hidden="true" />
+          <button type="button" onClick={onClose} className="camera-btn camera-btn-icon" title="Закрыть" aria-label="Закрыть">
+            <X />
+          </button>
+        </div>
+      </section>
     </div>
   );
 };

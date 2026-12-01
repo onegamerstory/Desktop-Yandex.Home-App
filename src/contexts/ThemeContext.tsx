@@ -20,8 +20,10 @@ const isTheme = (value: string | null): value is Theme =>
 
 const applyTheme = (theme: Theme) => {
   const root = document.documentElement;
-  root.classList.toggle('dark', theme !== 'light');
-  root.setAttribute('data-theme', theme === 'light' ? 'light' : 'dark');
+  const isScheme = theme !== 'light' && theme !== 'dark';
+  const mode = isScheme ? COLOR_SCHEMES[theme].mode : theme;
+  root.classList.toggle('dark', mode === 'dark');
+  root.setAttribute('data-theme', mode);
 
   for (const schemeId of COLOR_SCHEME_IDS) {
     for (const variable of Object.keys(COLOR_SCHEMES[schemeId].variables)) {
@@ -29,7 +31,7 @@ const applyTheme = (theme: Theme) => {
     }
   }
 
-  if (theme !== 'light' && theme !== 'dark') {
+  if (isScheme) {
     for (const [variable, value] of Object.entries(COLOR_SCHEMES[theme].variables)) {
       root.style.setProperty(variable, value);
     }

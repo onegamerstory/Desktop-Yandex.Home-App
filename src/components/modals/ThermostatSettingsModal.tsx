@@ -1,196 +1,103 @@
 import React, { useState, useEffect } from 'react';
-import { YandexDevice, YandexCapability, YandexModeCapabilityParameters, YandexModeAction } from '../../types/index';
-import { 
-  X, 
-  Settings, 
-  Fan, 
-  Volume2, 
-  Zap, 
-  RotateCcw, 
-  Pause, 
-  Snowflake,
-  Droplet,
-  Leaf,
-  Flame,
-  Wind,
-  Gauge,
-  MoveHorizontal,
-  MoveVertical
+import { YandexDevice, YandexCapability, YandexModeAction } from '../../types/index';
+import {
+  Settings, Fan, Volume2, Zap, RotateCcw, Pause, Snowflake, Droplet, Leaf, Flame, Wind, Gauge,
+  MoveHorizontal, MoveVertical, Minus, Plus,
 } from 'lucide-react';
 import { loadModalPreferences, saveModalPreferences } from '../../utils/modalPreferences';
+import { pluralize } from '../../utils/dataUtils';
+import { Sheet, SheetActions, SheetLabel, OptionGrid, ChoiceOption } from '../ui/Sheet';
+import { YandexGroup } from '../../types/index';
 
-interface ThermostatSettingsModalProps {
-  device: YandexDevice;
+type ModeOption = { value: string; name: string };
+type IconComponent = React.ComponentType<{ className?: string }>;
+
+const THERMOSTAT_MODES: Record<string, { icon: IconComponent; color: string }> = {
+  auto: { icon: Settings, color: 'var(--accent)' },
+  cool: { icon: Snowflake, color: '#0A84FF' },
+  dry: { icon: Droplet, color: '#32ADE6' },
+  eco: { icon: Leaf, color: '#30D158' },
+  fan_only: { icon: Fan, color: '#30B0C7' },
+  heat: { icon: Flame, color: '#FF9F0A' },
+};
+
+const SWING_ICONS: Record<string, IconComponent> = {
+  auto: RotateCcw,
+  horizontal: MoveHorizontal,
+  stationary: Pause,
+  vertical: MoveVertical,
+};
+
+/** Fan speed icons — shared with the fan settings sheet. */
+export const FAN_SPEED_ICONS: Record<string, IconComponent> = {
+  auto: Settings,
+  high: Gauge,
+  low: Wind,
+  medium: Fan,
+  quiet: Volume2,
+  turbo: Zap,
+};
+
+/** Mode capability helpers shared by the climate and fan sheets. */
+export const findModeCapability = (device: YandexDevice | null, instance: string): YandexCapability | undefined =>
+  device?.capabilities.find(cap => cap.type === 'devices.capabilities.mode' && (cap.parameters as any)?.instance === instance);
+
+export const getModes = (cap: YandexCapability | undefined): ModeOption[] => {
+  const modes = (cap?.parameters as any)?.modes;
+  return Array.isArray(modes) ? modes : [];
+};
+
+export const getModeValue = (cap: YandexCapability | undefined): string => ((cap?.state as any)?.value as string) || '';
+
+export const toChoiceOptions = (modes: ModeOption[], icons: Record<string, IconComponent>, fallback: IconComponent): ChoiceOption<string>[] =>
+  modes.map(mode => {
+    const Icon = icons[mode.value] ?? fallback;
+    return { value: mode.value, label: mode.name || mode.value, icon: <Icon /> };
+  });
+
+const DIAL_ARC = 452.4; // 270° of a circle with r = 96
+const DIAL_CIRCUMFERENCE = 603.2;
+
+interface ClimateSettingsSheetProps {
+  device: YandexDevice | null;
+  title: string;
+  subtitle: string;
+  preferencesKey: string;
   isOpen: boolean;
   onClose: () => void;
   onApply: (modeActions: YandexModeAction[], turnOn?: boolean) => Promise<void>;
+  defaultToMidpoint?: boolean;
 }
 
-export const ThermostatSettingsModal: React.FC<ThermostatSettingsModalProps> = ({
+/** Climate (AC / thermostat) settings sheet shared by a single device and a group. */
+export const ClimateSettingsSheet: React.FC<ClimateSettingsSheetProps> = ({
   device,
+  title,
+  subtitle,
+  preferencesKey,
   isOpen,
   onClose,
   onApply,
+  defaultToMidpoint = false,
 }) => {
-  const preferencesKey = `dashboard:modal-preferences:climate:${device.id}`;
-  const [thermostatMode, setThermostatMode] = useState<string>('');
-  const [swingMode, setSwingMode] = useState<string>('');
-  const [fanSpeed, setFanSpeed] = useState<string>('');
+  const [thermostatMode, setThermostatMode] = useState('');
+  const [swingMode, setSwingMode] = useState('');
+  const [fanSpeed, setFanSpeed] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [temperature, setTemperature] = useState<number | null>(null);
   const [temperatureRange, setTemperatureRange] = useState<{ min: number; max: number; precision: number } | null>(null);
   const [preferencesReady, setPreferencesReady] = useState(false);
 
-  // Найти capability диапазона температуры
-  const rangeCapability = device.capabilities.find(
+  const rangeCapability = device?.capabilities.find(
     (cap) => cap.type === 'devices.capabilities.range' && (cap.parameters as any)?.instance === 'temperature'
-  ) as YandexCapability & { parameters?: { instance: string; range: { min: number; max: number; precision: number } } };
-
-  useEffect(() => {
-    if (!isOpen) {
-      setPreferencesReady(false);
-      return;
-    }
-    const saved = loadModalPreferences<{ temperature: number | null }>(preferencesKey);
-    if (rangeCapability && rangeCapability.parameters && (rangeCapability.parameters as any).range) {
-      const range = (rangeCapability.parameters as any).range;
-      setTemperatureRange(range);
-      // Установить текущее значение температуры из state
-      if (rangeCapability.state && typeof rangeCapability.state.value === 'number') {
-        const value = typeof saved.temperature === 'number' ? saved.temperature : rangeCapability.state.value;
-        setTemperature(Math.min(range.max, Math.max(range.min, value)));
-      } else {
-        const value = typeof saved.temperature === 'number' ? saved.temperature : range.min;
-        setTemperature(Math.min(range.max, Math.max(range.min, value)));
-      }
-    } else {
-      setTemperatureRange(null);
-      setTemperature(null);
-    }
-  }, [rangeCapability, isOpen, device, preferencesKey]);
-
-  // Ищем все capabilities с типом 'devices.capabilities.mode'
-  const modeCapabilities = device.capabilities.filter(
-    (cap) => cap.type === 'devices.capabilities.mode'
-  ) as Array<YandexCapability & { parameters?: YandexModeCapabilityParameters }>;
-
-  // Находим capability для каждого instance
-  const findCapabilityByInstance = (instance: string) => {
-    return modeCapabilities.find((cap) => {
-      const params = cap.parameters as any;
-      return params?.instance === instance;
-    });
-  };
-
-  const thermostatCap = findCapabilityByInstance('thermostat');
-  const swingCap = findCapabilityByInstance('swing');
-  const fanSpeedCap = findCapabilityByInstance('fan_speed');
-
-  // Получаем текущие значения из state
-  const getCurrentValue = (instance: string): string => {
-    const cap = findCapabilityByInstance(instance);
-    if (cap && cap.state) {
-      const state = cap.state as any;
-      return (state.value as string) || '';
-    }
-    return '';
-  };
-
-  // Получаем массив modes из capability
-  const getModes = (cap: YandexCapability | undefined): Array<{ value: string; name: string }> => {
-    if (!cap || !cap.parameters) return [];
-    const params = cap.parameters as any;
-    
-    // Проверяем, что parameters.modes существует и является массивом
-    if (Array.isArray(params.modes)) {
-      return params.modes;
-    }
-    
-    return [];
-  };
-
+  );
+  const thermostatCap = findModeCapability(device, 'thermostat');
+  const swingCap = findModeCapability(device, 'swing');
+  const fanSpeedCap = findModeCapability(device, 'fan_speed');
   const thermostatModes = getModes(thermostatCap);
   const swingModes = getModes(swingCap);
   const fanSpeedModes = getModes(fanSpeedCap);
 
-  // Маппинг иконок для режимов
-  const getThermostatIcon = (value: string) => {
-    switch (value) {
-      case 'auto': return Settings;
-      case 'cool': return Snowflake;
-      case 'dry': return Droplet;
-      case 'eco': return Leaf;
-      case 'fan_only': return Fan;
-      case 'heat': return Flame;
-      default: return Settings;
-    }
-  };
-
-  const getSwingIcon = (value: string) => {
-    switch (value) {
-      case 'auto': return RotateCcw;
-      case 'horizontal': return MoveHorizontal;
-      case 'stationary': return Pause;
-      case 'vertical': return MoveVertical;
-      default: return RotateCcw;
-    }
-  };
-
-  const getFanSpeedIcon = (value: string) => {
-    switch (value) {
-      case 'auto': return Settings;
-      case 'high': return Gauge;
-      case 'low': return Wind;
-      case 'medium': return Fan;
-      case 'quiet': return Volume2;
-      case 'turbo': return Zap;
-      default: return Settings;
-    }
-  };
-
-  // Компонент для отображения иконки режима
-  const ModeIconButton: React.FC<{
-    label: string;
-    icon: React.ComponentType<{ className?: string }>;
-    isSelected: boolean;
-    onClick: () => void;
-  }> = ({ label, icon: Icon, isSelected, onClick }) => {
-    return (
-      <button
-        type="button"
-        onClick={onClick}
-        className={`
-          flex flex-col items-center gap-2 p-3 rounded-lg border-2 transition-all duration-200
-          ${isSelected 
-            ? 'border-[#176f91] dark:border-control-accent bg-[#176f91]/10 dark:bg-control-accent/20 shadow-md scale-105'
-            : 'border-gray-200 dark:border-border bg-white dark:bg-surface hover:border-gray-300 dark:hover:border-border opacity-60 hover:opacity-80'
-          }
-        `}
-        title={label}
-      >
-        <Icon 
-          className={`
-            w-7 h-7 transition-all duration-200
-            ${isSelected 
-              ? 'text-[#176f91] dark:text-control-accent opacity-100'
-              : 'text-gray-400 dark:text-muted opacity-50'
-            }
-          `} 
-        />
-        <span className={`
-          text-xs font-medium transition-all duration-200
-          ${isSelected
-            ? 'text-[#176f91] dark:text-control-accent opacity-100'
-            : 'text-gray-500 dark:text-muted opacity-60'
-          }
-        `}>
-          {label}
-        </span>
-      </button>
-    );
-  };
-
-  // Инициализация значений при открытии модального окна
   useEffect(() => {
     if (!isOpen) {
       setPreferencesReady(false);
@@ -203,14 +110,28 @@ export const ThermostatSettingsModal: React.FC<ThermostatSettingsModalProps> = (
       fanSpeed: string;
       temperature: number | null;
     }>(preferencesKey);
-    setThermostatMode(thermostatModes.some(mode => mode.value === saved.thermostatMode) ? saved.thermostatMode : getCurrentValue('thermostat'));
-    setSwingMode(swingModes.some(mode => mode.value === saved.swingMode) ? saved.swingMode : getCurrentValue('swing'));
-    setFanSpeed(fanSpeedModes.some(mode => mode.value === saved.fanSpeed) ? saved.fanSpeed : getCurrentValue('fan_speed'));
-    if (temperatureRange && typeof saved.temperature === 'number') {
-      setTemperature(Math.min(temperatureRange.max, Math.max(temperatureRange.min, saved.temperature)));
+
+    const range = (rangeCapability?.parameters as any)?.range;
+    if (range) {
+      setTemperatureRange(range);
+      const state = rangeCapability?.state?.value;
+      const fallback = defaultToMidpoint
+        ? Math.round((range.min + range.max) / 2)
+        : typeof state === 'number' ? state : range.min;
+      const value = typeof saved.temperature === 'number' ? saved.temperature : fallback;
+      setTemperature(Math.min(range.max, Math.max(range.min, value)));
+    } else {
+      setTemperatureRange(null);
+      setTemperature(null);
     }
+
+    const pick = (modes: ModeOption[], savedValue: string, cap: YandexCapability | undefined) =>
+      modes.some(mode => mode.value === savedValue) ? savedValue : getModeValue(cap);
+    setThermostatMode(pick(thermostatModes, saved.thermostatMode, thermostatCap));
+    setSwingMode(pick(swingModes, saved.swingMode, swingCap));
+    setFanSpeed(pick(fanSpeedModes, saved.fanSpeed, fanSpeedCap));
     setPreferencesReady(true);
-  }, [isOpen, device, preferencesKey]);
+  }, [rangeCapability, isOpen, device, preferencesKey]);
 
   useEffect(() => {
     if (!isOpen || !preferencesReady) return;
@@ -221,7 +142,6 @@ export const ThermostatSettingsModal: React.FC<ThermostatSettingsModalProps> = (
 
   const handleApply = async () => {
     const modeActions: YandexModeAction[] = [];
-
     if (thermostatCap && thermostatMode) {
       modeActions.push({ instance: 'thermostat', value: thermostatMode, type: 'devices.capabilities.mode' });
     }
@@ -234,158 +154,138 @@ export const ThermostatSettingsModal: React.FC<ThermostatSettingsModalProps> = (
     if (rangeCapability && temperature !== null) {
       modeActions.push({ instance: 'temperature', value: temperature, type: 'devices.capabilities.range' });
     }
-
     if (modeActions.length === 0) return;
 
     setIsLoading(true);
     try {
       await onApply(modeActions, true);
     } catch (error) {
-      console.error('Ошибка при применении настроек:', error);
+      console.error('Ошибка при применении настроек климата:', error);
     } finally {
       setIsLoading(false);
     }
   };
 
+  const mode = THERMOSTAT_MODES[thermostatMode] ?? { icon: Snowflake, color: '#0A84FF' };
+  const ModeIcon = mode.icon;
+  const modeName = thermostatModes.find(m => m.value === thermostatMode)?.name;
+  const step = (direction: 1 | -1) => {
+    if (!temperatureRange || temperature === null) return;
+    const next = temperature + direction * (temperatureRange.precision || 1);
+    setTemperature(Math.min(temperatureRange.max, Math.max(temperatureRange.min, Number(next.toFixed(2)))));
+  };
+  const arc = temperatureRange && temperature !== null && temperatureRange.max > temperatureRange.min
+    ? (DIAL_ARC * (temperature - temperatureRange.min)) / (temperatureRange.max - temperatureRange.min)
+    : 0;
+
   return (
-    <div className="fixed inset-0 z-[100] bg-black/50 dark:bg-black/70 flex items-center justify-center backdrop-blur-sm">
-      <div className="bg-white dark:bg-surface border border-gray-200 dark:border-border-soft rounded-2xl p-6 w-full max-w-lg shadow-2xl animate-in fade-in zoom-in duration-300">
-        {/* Header */}
-        <div className="flex items-start justify-between mb-6">
-          <div>
-            <h3 className="text-xl font-bold text-slate-900 dark:text-card-fg">
-              Настройки климата
-            </h3>
-            <p className="text-sm text-slate-600 dark:text-muted mt-1">
-              {device.name}
-            </p>
+    <Sheet
+      title={title}
+      subtitle={subtitle}
+      icon={<ModeIcon />}
+      iconColor={mode.color}
+      onClose={onClose}
+      width={520}
+      footer={<SheetActions onCancel={onClose} onConfirm={handleApply} loading={isLoading} />}
+    >
+      {temperatureRange && temperature !== null && (
+        <div className="dial">
+          <svg className="dial-svg" viewBox="0 0 240 240" aria-hidden="true">
+            <circle cx="120" cy="120" r="96" className="dial-track" strokeDasharray={`${DIAL_ARC} ${DIAL_CIRCUMFERENCE}`} transform="rotate(135 120 120)" />
+            <circle cx="120" cy="120" r="96" className="dial-progress" stroke={mode.color} strokeDasharray={`${arc} ${DIAL_CIRCUMFERENCE}`} transform="rotate(135 120 120)" />
+          </svg>
+          <div className="dial-readout">
+            {modeName && <span className="dial-mode">{modeName}</span>}
+            <span className="dial-value">{temperature}°</span>
+            <span className="dial-range">{temperatureRange.min} – {temperatureRange.max} °C</span>
           </div>
-          <button
-            onClick={onClose}
-            className="text-slate-600 dark:text-muted hover:text-slate-900 dark:hover:text-card-fg transition-colors"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="dial-buttons">
+            <button type="button" className="icon-btn icon-btn-lg" onClick={() => step(-1)} aria-label="Уменьшить температуру"><Minus /></button>
+            <button type="button" className="icon-btn icon-btn-lg" onClick={() => step(1)} aria-label="Увеличить температуру"><Plus /></button>
+          </div>
         </div>
+      )}
 
-        {/* Settings */}
-        <div className="space-y-6 mb-6">
-          {/* Temperature Range Slider */}
-          {temperatureRange && (
-            <div>
-              <label className="block text-sm font-medium text-slate-700 dark:text-card-fg mb-3">
-                Температура
-                <span className="ml-2 text-xs text-slate-500 dark:text-muted">({temperature} °C)</span>
-              </label>
-              <input
-                type="range"
-                min={temperatureRange.min}
-                max={temperatureRange.max}
-                step={temperatureRange.precision}
-                value={temperature ?? temperatureRange.min}
-                onChange={e => setTemperature(Number(e.target.value))}
-                className="w-full accent-[#176f91] dark:accent-control-accent"
-              />
-              <div className="flex justify-between text-xs text-slate-500 dark:text-muted mt-1">
-                <span>{temperatureRange.min}°C</span>
-                <span>{temperatureRange.max}°C</span>
-              </div>
-            </div>
-          )}
-          {/* Thermostat Mode */}
-          {thermostatCap && thermostatModes.length > 0 && (
-            <div>
-              <label className="block text-sm font-medium text-slate-700 dark:text-card-fg mb-3">
-                Режим термостата
-              </label>
-              <div className="grid grid-cols-3 gap-2">
-                {thermostatModes.map((mode) => {
-                  const Icon = getThermostatIcon(mode.value);
-                  const isSelected = thermostatMode === mode.value;
-                  return (
-                    <ModeIconButton
-                      key={mode.value}
-                      value={mode.value}
-                      label={mode.name || mode.value}
-                      icon={Icon}
-                      isSelected={isSelected}
-                      onClick={() => setThermostatMode(mode.value)}
-                    />
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {/* Swing Mode */}
-          {swingCap && swingModes.length > 0 && (
-            <div>
-              <label className="block text-sm font-medium text-slate-700 dark:text-card-fg mb-3">
-                Вращение вентилятора
-              </label>
-              <div className="grid grid-cols-4 gap-2">
-                {swingModes.map((mode) => {
-                  const Icon = getSwingIcon(mode.value);
-                  const isSelected = swingMode === mode.value;
-                  return (
-                    <ModeIconButton
-                      key={mode.value}
-                      value={mode.value}
-                      label={mode.name || mode.value}
-                      icon={Icon}
-                      isSelected={isSelected}
-                      onClick={() => setSwingMode(mode.value)}
-                    />
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {/* Fan Speed */}
-          {fanSpeedCap && fanSpeedModes.length > 0 && (
-            <div>
-              <label className="block text-sm font-medium text-slate-700 dark:text-card-fg mb-3">
-                Скорость вращения
-              </label>
-              <div className="grid grid-cols-3 gap-2">
-                {fanSpeedModes.map((mode) => {
-                  const Icon = getFanSpeedIcon(mode.value);
-                  const isSelected = fanSpeed === mode.value;
-                  return (
-                    <ModeIconButton
-                      key={mode.value}
-                      value={mode.value}
-                      label={mode.name || mode.value}
-                      icon={Icon}
-                      isSelected={isSelected}
-                      onClick={() => setFanSpeed(mode.value)}
-                    />
-                  );
-                })}
-              </div>
-            </div>
-          )}
+      {thermostatCap && thermostatModes.length > 0 && (
+        <div>
+          <SheetLabel>Режим термостата</SheetLabel>
+          <OptionGrid
+            ariaLabel="Режим термостата"
+            columns={thermostatModes.length > 5 ? 3 : thermostatModes.length}
+            value={thermostatMode}
+            onChange={setThermostatMode}
+            options={toChoiceOptions(thermostatModes, Object.fromEntries(Object.entries(THERMOSTAT_MODES).map(([k, v]) => [k, v.icon])), Settings)}
+            selectedColor={value => THERMOSTAT_MODES[value]?.color}
+          />
         </div>
+      )}
 
-        {/* Footer Buttons */}
-        <div className="flex justify-end gap-3">
-          <button
-            onClick={handleApply}
-            disabled={isLoading}
-            className="px-4 py-2 text-sm font-medium rounded-lg transition-colors border border-[#176f91] dark:border-control-accent text-[#176f91] dark:text-control-accent hover:bg-[#176f91]/10 dark:hover:bg-control-accent/20 disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            {isLoading ? 'Применение...' : 'Применить'}
-          </button>
-          <button
-            onClick={onClose}
-            disabled={isLoading}
-            className="px-4 py-2 text-sm font-medium rounded-lg transition-colors bg-[#176f91] dark:bg-control-accent hover:bg-[#145a72] dark:hover:bg-control-accent-hover text-white dark:text-control-accent-on disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            {isLoading ? 'Применение...' : 'Закрыть'}
-          </button>
+      {fanSpeedCap && fanSpeedModes.length > 0 && (
+        <div>
+          <SheetLabel>Скорость вращения</SheetLabel>
+          <OptionGrid
+            ariaLabel="Скорость вращения"
+            className="option-grid-compact"
+            columns={Math.min(fanSpeedModes.length, 4)}
+            value={fanSpeed}
+            onChange={setFanSpeed}
+            options={toChoiceOptions(fanSpeedModes, FAN_SPEED_ICONS, Settings)}
+          />
         </div>
-      </div>
-    </div>
+      )}
+
+      {swingCap && swingModes.length > 0 && (
+        <div>
+          <SheetLabel>Вращение вентилятора</SheetLabel>
+          <OptionGrid
+            ariaLabel="Вращение вентилятора"
+            className="option-grid-compact"
+            columns={Math.min(swingModes.length, 4)}
+            value={swingMode}
+            onChange={setSwingMode}
+            options={toChoiceOptions(swingModes, SWING_ICONS, RotateCcw)}
+          />
+        </div>
+      )}
+    </Sheet>
+  );
+};
+
+interface ThermostatSettingsModalProps {
+  device: YandexDevice;
+  isOpen: boolean;
+  onClose: () => void;
+  onApply: (modeActions: YandexModeAction[], turnOn?: boolean) => Promise<void>;
+}
+
+export const ThermostatSettingsModal: React.FC<ThermostatSettingsModalProps> = ({ device, ...rest }) => (
+  <ClimateSettingsSheet
+    {...rest}
+    device={device}
+    title={device.name}
+    subtitle="Настройки климата"
+    preferencesKey={`dashboard:modal-preferences:climate:${device.id}`}
+  />
+);
+
+interface GroupThermostatSettingsModalProps {
+  group: YandexGroup;
+  devices: YandexDevice[];
+  isOpen: boolean;
+  onClose: () => void;
+  onApply: (modeActions: YandexModeAction[], turnOn?: boolean) => Promise<void>;
+}
+
+export const GroupThermostatSettingsModal: React.FC<GroupThermostatSettingsModalProps> = ({ group, devices, ...rest }) => {
+  const groupDevices = devices.filter(d => group.devices.includes(d.id));
+  return (
+    <ClimateSettingsSheet
+      {...rest}
+      device={groupDevices[0] ?? null}
+      title={group.name}
+      subtitle={`Климат · группа из ${pluralize(groupDevices.length, ['устройства', 'устройств', 'устройств'])}`}
+      preferencesKey={`dashboard:modal-preferences:group-climate:${group.id}`}
+      defaultToMidpoint
+    />
   );
 };

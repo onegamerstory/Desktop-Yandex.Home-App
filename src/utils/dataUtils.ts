@@ -79,3 +79,13 @@ export const hasDeviceStateChanges = (oldData: YandexUserInfoResponse | null, ne
 
     return false;
 };
+
+/** Russian pluralization: pluralize(5, ['дом', 'дома', 'домов']) → "5 домов". */
+export const pluralize = (count: number, forms: [string, string, string]): string => {
+  const mod10 = count % 10;
+  const mod100 = count % 100;
+  const form = mod10 === 1 && mod100 !== 11
+    ? forms[0]
+    : mod10 >= 2 && mod10 <= 4 && (mod100 < 10 || mod100 >= 20) ? forms[1] : forms[2];
+  return `${count} ${form}`;
+};

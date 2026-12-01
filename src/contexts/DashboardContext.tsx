@@ -1,5 +1,5 @@
 import React, { createContext, useContext } from 'react';
-import { YandexUserInfoResponse, YandexHousehold, YandexDevice, YandexGroup, YandexModeAction, CameraStreamResult } from '../types/index';
+import { YandexUserInfoResponse, YandexHousehold, YandexModeAction, CameraStreamResult } from '../types/index';
 import { LightActionRequest } from '../utils/deviceActions';
 
 export interface DashboardContextValue {

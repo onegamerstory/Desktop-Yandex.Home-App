@@ -1,5 +1,6 @@
-import React, { useState, useMemo, useEffect, useCallback } from 'react';
-import { YandexDevice, YandexScenario } from '../types/index';
+import React, { useState, useEffect } from 'react';
+import { YandexDevice } from '../types/index';
+import { useHomeData } from '../hooks/useHomeData';
 import { Home } from 'lucide-react';
 import { useDashboardContext } from '../contexts/DashboardContext';
 import { SidebarHeader } from './sidebar/SidebarHeader';
@@ -8,6 +9,7 @@ import { SidebarSensors } from './sidebar/SidebarSensors';
 import { SidebarRooms } from './sidebar/SidebarRooms';
 import { SidebarGroups } from './sidebar/SidebarGroups';
 import { SidebarScenarios } from './sidebar/SidebarScenarios';
+import { SidebarIcon, SIDEBAR_COLORS } from './sidebar/SidebarSection';
 
 interface SidebarProps {
     onOpenCameraStream?: (device: YandexDevice) => void;
@@ -58,72 +60,19 @@ export const Sidebar: React.FC<SidebarProps> = ({ onOpenCameraStream }) => {
         };
     };
 
-    // Household-aware scenario filtering (same logic as Dashboard.tsx)
-    const currentHousehold = useMemo(() => {
-        if (!ctx.households || ctx.households.length === 0) return null;
-        if (ctx.activeHouseholdId) {
-            const found = ctx.households.find(h => h.id === ctx.activeHouseholdId);
-            if (found) return found;
-        }
-        return ctx.households[0];
-    }, [ctx.households, ctx.activeHouseholdId]);
-
-    const deviceHouseholdMap = useMemo(() => {
-        const map = new Map<string, string>();
-        ctx.data.devices.forEach(device => {
-            const anyDevice = device as any;
-            let householdId: string | undefined =
-                typeof anyDevice.household_id === 'string' ? anyDevice.household_id : undefined;
-            if (!householdId && device.room) {
-                const room = ctx.data.rooms.find(r => r.id === device.room);
-                if (room) householdId = room.household_id;
-            }
-            if (householdId) map.set(device.id, householdId);
-        });
-        ctx.data.rooms.forEach(room => {
-            room.devices.forEach(deviceId => {
-                if (!map.has(deviceId)) map.set(deviceId, room.household_id);
-            });
-        });
-        return map;
-    }, [ctx.data.devices, ctx.data.rooms]);
-
-    const isScenarioInCurrentHome = useCallback(
-        (scenario: YandexScenario) => {
-            if (!ctx.households || ctx.households.length <= 1) return true;
-            if (!currentHousehold) return false;
-            const steps = scenario.steps || [];
-            const items: Array<{ id: string }> = [];
-            for (const step of steps) {
-                if (!step?.parameters?.items) continue;
-                for (const it of step.parameters.items) items.push(it);
-            }
-            if (items.length === 0) return true;
-            const targetHouseholdId = currentHousehold.id;
-            for (const item of items) {
-                const deviceId = typeof item.id === 'string' ? item.id : null;
-                if (!deviceId) continue;
-                if (deviceHouseholdMap.get(deviceId) === targetHouseholdId) return true;
-            }
-            return false;
-        },
-        [ctx.households, currentHousehold, deviceHouseholdMap]
-    );
-
-    const activeScenarios = ctx.data.scenarios.filter(
-        s => s.is_active && isScenarioInCurrentHome(s)
-    );
+    const { activeScenarios } = useHomeData();
 
     return (
         <aside className="sidebar">
             <SidebarHeader />
             <nav className="sidebar-nav">
                 <button
-                    className={`sidebar-item ${ctx.activeSidebarView === 'home' ? 'active' : ''}`}
+                    type="button"
+                    className={`sidebar-item sidebar-item-main ${ctx.activeSidebarView === 'home' ? 'active' : ''}`}
                     onClick={ctx.onSelectHome}
                 >
-                    <span className="sidebar-item-icon"><Home /></span>
-                    Все устройства
+                    <SidebarIcon color={SIDEBAR_COLORS.home}><Home /></SidebarIcon>
+                    <span className="sidebar-item-label">Все устройства</span>
                 </button>
 
                 <SidebarFavorites

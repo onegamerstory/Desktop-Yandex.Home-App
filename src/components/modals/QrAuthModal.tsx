@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Loader2, QrCode, X, Smartphone } from 'lucide-react';
+import { Loader2, QrCode, Smartphone } from 'lucide-react';
+import { Sheet } from '../ui/Sheet';
 import { cleanErrorMessage } from '../../utils/errors';
 
 interface QrAuthModalProps {
@@ -101,69 +102,40 @@ export const QrAuthModal: React.FC<QrAuthModalProps> = ({
   }
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
-      <div className="bg-white dark:bg-surface border border-gray-200 dark:border-border-soft rounded-2xl shadow-2xl w-full max-w-md overflow-hidden">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-gray-200 dark:border-border-soft">
-          <div className="flex items-center gap-3">
-            <div className="p-2 rounded-full bg-[#176f91]/10 dark:bg-primary/20 text-[#176f91] dark:text-primary">
-              <QrCode className="w-5 h-5" />
-            </div>
-            <h2 className="text-lg font-semibold text-slate-900 dark:text-card-fg">{title}</h2>
+    <Sheet title={title} icon={<QrCode />} onClose={handleClose} width={440}>
+      <p className="sheet-text sheet-text-center">{description}</p>
+
+      <div className="qr-box">
+        {isStarting && (
+          <div className="qr-placeholder">
+            <Loader2 className="animate-spin" />
           </div>
-          <button
-            onClick={handleClose}
-            className="p-2 rounded-lg text-gray-500 dark:text-muted hover:bg-gray-100 dark:hover:bg-surface transition-colors"
-            title="Закрыть"
-          >
-            <X className="w-5 h-5" />
+        )}
+
+        {!isStarting && qrDataUrl && (
+          <img src={qrDataUrl} alt="QR-код для входа в Яндекс" className="qr-image" />
+        )}
+
+        {isPolling && !error && (
+          <div className="sheet-text qr-status">
+            <Smartphone />
+            <span>Ожидание подтверждения входа...</span>
+          </div>
+        )}
+      </div>
+
+      {error && (
+        <div className="sheet-error-box">
+          <p className="sheet-error">{error}</p>
+          <button type="button" onClick={startAuth} className="btn btn-sm">
+            Попробовать снова
           </button>
         </div>
+      )}
 
-        <div className="px-6 py-5 space-y-4">
-          <p className="text-sm text-slate-600 dark:text-muted text-center">{description}</p>
-
-          <div className="flex flex-col items-center gap-3">
-            {isStarting && (
-              <div className="w-64 h-64 flex items-center justify-center bg-gray-50 dark:bg-surface rounded-xl">
-                <Loader2 className="w-10 h-10 animate-spin text-[#176f91] dark:text-primary" />
-              </div>
-            )}
-
-            {!isStarting && qrDataUrl && (
-              <img
-                src={qrDataUrl}
-                alt="QR-код для входа в Яндекс"
-                className="w-64 h-64 rounded-xl border border-gray-200 dark:border-border-soft"
-              />
-            )}
-
-            {isPolling && !error && (
-              <div className="flex items-center gap-2 text-sm text-slate-500 dark:text-muted">
-                <Smartphone className="w-4 h-4" />
-                <span>Ожидание подтверждения входа...</span>
-              </div>
-            )}
-          </div>
-
-          {error && (
-            <div className="p-3 bg-red-50 dark:bg-red-500/10 border border-red-200 dark:border-red-500/20 rounded-lg">
-              <p className="text-red-600 dark:text-red-400 text-xs text-center">{error}</p>
-              <button
-                onClick={startAuth}
-                className="mt-2 w-full text-xs font-medium text-red-600 dark:text-red-400 hover:underline"
-              >
-                Попробовать снова
-              </button>
-            </div>
-          )}
-
-          {qrUrl && (
-            <p className="text-[10px] text-center text-gray-400 dark:text-muted break-all">
-              Если QR не сканируется, откройте ссылку на телефоне: {qrUrl}
-            </p>
-          )}
-        </div>
-      </div>
-    </div>
+      {qrUrl && (
+        <p className="sheet-footnote">Если QR не сканируется, откройте ссылку на телефоне: {qrUrl}</p>
+      )}
+    </Sheet>
   );
 };

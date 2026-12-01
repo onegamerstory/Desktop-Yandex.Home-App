@@ -1,7 +1,7 @@
 import { useState, useCallback, useEffect } from 'react';
 import { YandexDevice, YandexGroup, YandexModeAction } from '../types/index';
 import { buildLightActionGroups, LightActionRequest, LightActionSettings } from '../utils/deviceActions';
-import { isSensorDevice } from '../constants/deviceTypes';
+import { isSensorDevice, isCameraDevice, isLightDevice, isLightGroup, isFanType, isThermostatType } from '../constants/deviceTypes';
 import { SensorDisplayConfig } from '../components/modals/SensorSettingsModal';
 
 // ---- Types ----
@@ -83,6 +83,7 @@ export interface UseDashboardStateReturn {
     handleApplyFanSettings: (modeActions: Array<{ instance: string; value: any; type?: string }>, turnOn: boolean) => Promise<void>;
     handleApplyGroupFanSettings: (modeActions: Array<{ instance: string; value: any; type?: string }>, turnOn: boolean) => Promise<void>;
     handleOpenDeviceSettings: (device: YandexDevice) => void;
+    openGroupSettings: (group: YandexGroup, devices: YandexDevice[]) => void;
 }
 
 // ---- Helpers (localStorage) ----
@@ -130,9 +131,6 @@ export function useDashboardState(
     onSetDeviceMode: (deviceId: string, modeActions: YandexModeAction[], turnOn?: boolean) => Promise<void>,
     onSetLightSettings: (requests: LightActionRequest[], turnOn?: boolean) => Promise<void>,
     data: { devices: YandexDevice[] },
-    isCameraDevice: (device: YandexDevice) => boolean,
-    isLightDevice: (type: string) => boolean,
-    isLightGroup: (devices: YandexDevice[]) => boolean,
 ): UseDashboardStateReturn {
     // --- MODAL STATE ---
     const [showConfirmModal, setShowConfirmModal] = useState(false);
@@ -400,9 +398,18 @@ export function useDashboardState(
             return;
         }
         if (isLightDevice(device.type)) openLightSettings(device);
-        else if (device.type === 'devices.types.ventilation.fan') openFanSettings(device);
+        else if (isFanType(device.type)) openFanSettings(device);
         else openThermostatSettings(device);
-    }, [isCameraDevice, isLightDevice, openCameraStream, openLightSettings, openFanSettings, openThermostatSettings, openSensorSettings]);
+    }, [openCameraStream, openLightSettings, openFanSettings, openThermostatSettings, openSensorSettings]);
+
+    /** Opens the settings sheet that matches the device types of a group (light / climate / fan). */
+    const openGroupSettings = useCallback((group: YandexGroup, devices: YandexDevice[]) => {
+        const groupDevices = devices.filter(d => group.devices.includes(d.id));
+        if (groupDevices.length === 0) return;
+        if (isLightGroup(groupDevices)) openGroupLightSettings(group);
+        else if (groupDevices.every(d => isThermostatType(d.type))) openGroupThermostatSettings(group);
+        else if (groupDevices.every(d => isFanType(d.type))) openGroupFanSettings(group);
+    }, [openGroupLightSettings, openGroupThermostatSettings, openGroupFanSettings]);
 
     // --- Apply handlers ---
 
@@ -532,5 +539,6 @@ export function useDashboardState(
         handleApplyFanSettings,
         handleApplyGroupFanSettings,
         handleOpenDeviceSettings,
+        openGroupSettings,
     };
 }

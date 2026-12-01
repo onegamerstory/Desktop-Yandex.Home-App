@@ -1,7 +1,9 @@
 import React, { useState, useMemo } from 'react';
 import { YandexGroup, YandexDevice } from '../../types/index';
 import { DeviceCardAdapter } from './DeviceCardAdapter';
-import { Loader2, Power, ChevronDown, ChevronRight, Settings, Star } from 'lucide-react';
+import { isLightDevice, isThermostatType, isFanType } from '../../constants';
+import type { SensorDisplayConfig } from '../../constants';
+import { Loader2, Power, ChevronDown, Settings, Star, LayoutGrid } from 'lucide-react';
 
 
 interface GroupCardProps {
@@ -14,6 +16,8 @@ interface GroupCardProps {
   isFavorite?: boolean;
   onToggleFavorite?: (id: string) => void;
   onOpenSettings?: (device: YandexDevice) => void;
+  onOpenCameraStream?: (device: YandexDevice) => void;
+  sensorDisplayConfig?: Record<string, SensorDisplayConfig>;
   onOpenGroupSettings?: (group: YandexGroup) => void;
   isEditMode?: boolean;
   getEffectiveHidden?: (cardId: string) => boolean;
@@ -31,6 +35,8 @@ export const GroupCard: React.FC<GroupCardProps> = ({
   isFavorite = false,
   onToggleFavorite,
   onOpenSettings,
+  onOpenCameraStream,
+  sensorDisplayConfig,
   onOpenGroupSettings,
   isEditMode = false,
   getEffectiveHidden = (_cardId: string) => false,
@@ -60,9 +66,9 @@ export const GroupCard: React.FC<GroupCardProps> = ({
     let onCount = 0, totalOnOff = 0;
 
     for (const d of groupDevices) {
-      if (!d.type.startsWith('devices.types.light')) isLight = false;
-      if (!(d.type === 'devices.types.thermostat.ac' || d.type === 'devices.types.thermostat')) isThermostat = false;
-      if (d.type !== 'devices.types.ventilation.fan') isFan = false;
+      if (!isLightDevice(d.type)) isLight = false;
+      if (!isThermostatType(d.type)) isThermostat = false;
+      if (!isFanType(d.type)) isFan = false;
       const onOffCap = d.capabilities.find(c => c.type === 'devices.capabilities.on_off');
       if (onOffCap) {
         totalOnOff++;
@@ -90,62 +96,63 @@ export const GroupCard: React.FC<GroupCardProps> = ({
     finally { setLoading(false); }
   };
 
+  const isHidden = isEditMode && getIconHiddenState(`group_${group.id}`);
+  const hasGroupSettings = (groupInfo.isLightGroup || groupInfo.isThermostatGroup || groupInfo.isFanGroup) && !!onOpenGroupSettings;
+
   return (
-    <div className={`group-wrapper ${groupInfo.groupIsOn ? 'is-on' : ''}`} style={{ opacity: isEditMode && getIconHiddenState(`group_${group.id}`) ? 0.5 : 1, filter: isEditMode && getIconHiddenState(`group_${group.id}`) ? 'grayscale(1)' : 'none' }}>
+    <div className={`group-panel ${groupInfo.groupIsOn ? 'is-on' : ''} ${isHidden ? 'is-hidden' : ''}`}>
       <div className="group-header">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }} onClick={() => setIsCollapsed(!isCollapsed)}>
-          {isCollapsed ? <ChevronRight className="w-4 h-4" style={{ color: 'rgba(255,255,255,0.5)' }} /> : <ChevronDown className="w-4 h-4" style={{ color: 'rgba(255,255,255,0.5)' }} />}
+        <button type="button" className="group-title" onClick={() => setIsCollapsed(!isCollapsed)} aria-expanded={!isCollapsed}>
+          <span className="chip-icon" style={{ background: '#5E5CE6' }}><LayoutGrid /></span>
           <h3>{group.name}</h3>
-          <span className="sidebar-item-badge" style={{ fontSize: 11 }}>{groupDevices.length}</span>
-        </div>
-        <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+          <span className="count-badge">{groupDevices.length}</span>
+          <ChevronDown className={`chevron ${isCollapsed ? 'is-collapsed' : ''}`} />
+        </button>
+        <div className="group-actions">
           {onToggleFavorite && (
-            <div
-              onClick={(e) => { e.stopPropagation(); onToggleFavorite(group.id); }}
-              style={{ width: 28, height: 28, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', background: isFavorite ? 'color-mix(in oklab, var(--fav-star) 10%, transparent)' : 'transparent', color: isFavorite ? 'var(--fav-star)' : 'rgba(255,255,255,0.5)' }}
-            >
-              <Star className="w-3.5 h-3.5" fill={isFavorite ? 'currentColor' : 'none'} />
-            </div>
-          )}
-          {(groupInfo.isLightGroup || groupInfo.isThermostatGroup || groupInfo.isFanGroup) && onOpenGroupSettings && (
             <button
-              onClick={() => onOpenGroupSettings(group)}
-              className="group-power-btn"
-              title="Настройки"
+              type="button"
+              className={`tile-act is-visible ${isFavorite ? 'is-fav' : ''}`}
+              onClick={() => onToggleFavorite(group.id)}
+              title={isFavorite ? 'Убрать из избранного' : 'В избранное'}
+              aria-label={isFavorite ? 'Убрать из избранного' : 'В избранное'}
             >
+              <Star fill={isFavorite ? 'currentColor' : 'none'} />
+            </button>
+          )}
+          {hasGroupSettings && (
+            <button type="button" className="tile-act is-visible" onClick={() => onOpenGroupSettings!(group)} title="Настройки" aria-label="Настройки группы">
               <Settings />
             </button>
           )}
           {groupInfo.hasOnOffCapability && (
             <button
+              type="button"
               onClick={handleToggleGroup}
               disabled={loading}
-              className={`group-power-btn ${groupInfo.groupIsOn ? 'is-on' : ''}`}
+              className={`power-btn ${groupInfo.groupIsOn ? 'is-on' : ''}`}
               title={groupInfo.groupIsOn ? 'Выключить' : 'Включить'}
+              aria-label={groupInfo.groupIsOn ? 'Выключить группу' : 'Включить группу'}
             >
-              {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Power />}
+              {loading ? <Loader2 className="animate-spin" /> : <Power />}
             </button>
           )}
         </div>
       </div>
 
-      {!isCollapsed && (
-        <>
-          {groupInfo.visibleDevices.length > 0 ? (
-            <div className="device-grid">
-              {groupInfo.visibleDevices.map(device => (
-                <DeviceCardAdapter key={device.id} device={device} onToggle={onToggleDevice} isFavorite={favoriteDeviceIds.includes(device.id)} onToggleFavorite={onToggleDeviceFavorite} onOpenSettings={onOpenSettings} isEditMode={isEditMode} iconHiddenState={getIconHiddenState(`device_${device.id}`)} onToggleVisibility={() => onToggleDeviceVisibility?.(`device_${device.id}`)} />
-              ))}
-            </div>
-          ) : (
-            <p style={{ fontSize: 13, color: 'rgba(255,255,255,0.6)' }}>Все устройства в этой группе скрыты</p>
-          )}
-        </>
+      {!isCollapsed && groupDevices.length > 0 && (
+        groupInfo.visibleDevices.length > 0 ? (
+          <div className="device-grid">
+            {groupInfo.visibleDevices.map(device => (
+              <DeviceCardAdapter key={device.id} device={device} onToggle={onToggleDevice} isFavorite={favoriteDeviceIds.includes(device.id)} onToggleFavorite={onToggleDeviceFavorite} onOpenSettings={onOpenSettings} onOpenCameraStream={onOpenCameraStream} sensorDisplayConfig={sensorDisplayConfig} isEditMode={isEditMode} iconHiddenState={getIconHiddenState(`device_${device.id}`)} onToggleVisibility={() => onToggleDeviceVisibility?.(`device_${device.id}`)} />
+            ))}
+          </div>
+        ) : (
+          <p className="panel-note">Все устройства в этой группе скрыты</p>
+        )
       )}
 
-      {groupDevices.length === 0 && (
-        <p style={{ fontSize: 13, color: 'rgba(255,255,255,0.6)' }}>В этой группе нет устройств</p>
-      )}
+      {groupDevices.length === 0 && <p className="panel-note">В этой группе нет устройств</p>}
     </div>
   );
 };

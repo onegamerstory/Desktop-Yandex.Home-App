@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { getIconForScenario } from '../../constants';
 import { YandexScenario } from '../../types/index';
-import { Loader2, CheckCircle2, Star, Eye, EyeOff } from 'lucide-react';
+import { Loader2, Check, Star, Eye, EyeOff } from 'lucide-react';
 
 interface ScenarioCardProps {
   scenario: YandexScenario;
@@ -16,6 +16,7 @@ interface ScenarioCardProps {
 export const ScenarioCard: React.FC<ScenarioCardProps> = ({ scenario, onExecute, isFavorite, onToggleFavorite, isEditMode = false, iconHiddenState = false, onToggleVisibility }) => {
   const [loading, setLoading] = useState(false);
   const [justExecuted, setJustExecuted] = useState(false);
+  const showVisibilityToggle = isEditMode && !!onToggleVisibility;
 
   const handleClick = async () => {
     if (loading) return;
@@ -31,47 +32,25 @@ export const ScenarioCard: React.FC<ScenarioCardProps> = ({ scenario, onExecute,
     }
   };
 
-  const icon = getIconForScenario(scenario.icon, scenario.name);
-
   return (
-    <button
-      onClick={handleClick}
-      disabled={loading}
-      className={`scenario-card ${loading ? 'opacity-80' : ''} ${justExecuted ? 'scenario-card--executed' : ''} ${isEditMode && iconHiddenState ? 'opacity-50 grayscale' : ''}`}
-      style={{ position: 'relative' }}
-    >
-      <div
-        onClick={(e) => {
-          e.stopPropagation();
-          e.preventDefault();
-          if (isEditMode && onToggleVisibility) {
-            onToggleVisibility(`scenario_${scenario.id}`);
-          } else {
-            onToggleFavorite(scenario.id);
-          }
-        }}
-        style={{
-          position: 'absolute', top: 8, right: 8, zIndex: 5,
-          width: 22, height: 22, borderRadius: '50%',
-          display: 'flex', alignItems: 'center', justifyContent: 'center',
-          cursor: 'pointer',
-          opacity: isEditMode || isFavorite ? 1 : 0,
-          transition: 'opacity 150ms ease',
-          color: isEditMode ? 'var(--muted)' : isFavorite ? 'var(--fav-star)' : 'var(--accent)',
-        }}
-        className="scenario-fav-btn"
+    <div className={`scene ${justExecuted ? 'is-executed' : ''} ${isEditMode && iconHiddenState ? 'is-hidden' : ''}`}>
+      <button type="button" className="scene-run" onClick={handleClick} disabled={loading} aria-label={`Запустить сценарий ${scenario.name}`}>
+        <span className="scene-icon">
+          {loading ? <Loader2 className="animate-spin" /> : justExecuted ? <Check /> : getIconForScenario(scenario.icon, scenario.name)}
+        </span>
+        <span className="scene-name">{scenario.name}</span>
+      </button>
+      <button
+        type="button"
+        className={`tile-act ${showVisibilityToggle ? 'is-visible' : isFavorite ? 'is-fav' : ''}`}
+        onClick={() => (showVisibilityToggle ? onToggleVisibility!(`scenario_${scenario.id}`) : onToggleFavorite(scenario.id))}
+        title={showVisibilityToggle ? (iconHiddenState ? 'Показать' : 'Скрыть') : isFavorite ? 'Убрать из избранного' : 'В избранное'}
+        aria-label={showVisibilityToggle ? (iconHiddenState ? 'Показать' : 'Скрыть') : isFavorite ? 'Убрать из избранного' : 'В избранное'}
       >
-        {isEditMode && onToggleVisibility ? (
-          iconHiddenState ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />
-        ) : (
-          <Star className="w-3 h-3" fill={isFavorite ? 'currentColor' : 'none'} />
-        )}
-      </div>
-
-      <div className="scenario-icon">
-        {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : justExecuted ? <CheckCircle2 className="w-3.5 h-3.5" style={{ color: 'var(--success)' }} /> : React.cloneElement(icon as React.ReactElement<{ className?: string }>, { className: 'w-3.5 h-3.5' })}
-      </div>
-      <span className="scenario-name">{scenario.name}</span>
-    </button>
+        {showVisibilityToggle
+          ? (iconHiddenState ? <EyeOff /> : <Eye />)
+          : <Star fill={isFavorite ? 'currentColor' : 'none'} />}
+      </button>
+    </div>
   );
 };

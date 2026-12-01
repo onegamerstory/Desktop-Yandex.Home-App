@@ -10,6 +10,15 @@ export const isLightDevice = (deviceType: string): boolean => {
     return deviceType.startsWith('devices.types.light');
 };
 
+export const isThermostatType = (deviceType: string): boolean =>
+    deviceType === 'devices.types.thermostat' || deviceType === 'devices.types.thermostat.ac';
+
+export const isFanType = (deviceType: string): boolean => deviceType === 'devices.types.ventilation.fan';
+
+/** Devices with a settings sheet (light, climate, fan). */
+export const hasDeviceSettings = (deviceType: string): boolean =>
+    isLightDevice(deviceType) || isThermostatType(deviceType) || isFanType(deviceType);
+
 /**
  * Checks if a group contains only light devices
  * @param devices - Array of YandexDevice objects in the group

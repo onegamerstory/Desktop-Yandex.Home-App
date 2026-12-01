@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
-import { ImagePlus, Trash2, X } from 'lucide-react';
+import React, { useState } from 'react';
+import { ImagePlus, Trash2, Image as ImageIcon } from 'lucide-react';
+import { Sheet, SheetActions, rangeFill } from '../ui/Sheet';
 
 export interface BackgroundSettings {
     image: string;
@@ -17,6 +18,25 @@ export const DEFAULT_BACKGROUND_SETTINGS: BackgroundSettings = {
     zoom: 100,
     blur: 0,
     dim: 20,
+};
+
+/**
+ * Style of the wallpaper <img>. A CSS blur fades the picture out near its own edges, which looked like
+ * a glow around the window — so a blurred image is enlarged beyond the frame by twice the blur radius.
+ */
+export const backgroundImageStyle = (settings: BackgroundSettings): React.CSSProperties => {
+    const bleed = settings.blur * 2;
+    return {
+        objectPosition: `${settings.positionX}% ${settings.positionY}%`,
+        transform: `scale(${settings.zoom / 100})`,
+        filter: settings.blur ? `blur(${settings.blur}px)` : undefined,
+        inset: -bleed,
+        width: `calc(100% + ${bleed * 2}px)`,
+        height: `calc(100% + ${bleed * 2}px)`,
+        // Tailwind's preflight sets `img { max-width: 100% }`, which would cut the bleed on the right.
+        maxWidth: 'none',
+        maxHeight: 'none',
+    };
 };
 
 interface BackgroundSettingsModalProps {
@@ -56,14 +76,6 @@ export const BackgroundSettingsModal: React.FC<BackgroundSettingsModalProps> = (
 }) => {
     const [settings, setSettings] = useState(initialSettings);
     const [error, setError] = useState('');
-
-    useEffect(() => {
-        const handleKeyDown = (event: KeyboardEvent) => {
-            if (event.key === 'Escape') onClose();
-        };
-        window.addEventListener('keydown', handleKeyDown);
-        return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [onClose]);
 
     const updateSetting = <K extends keyof BackgroundSettings>(key: K, value: BackgroundSettings[K]) => {
         setSettings(current => ({ ...current, [key]: value }));
@@ -112,87 +124,69 @@ export const BackgroundSettingsModal: React.FC<BackgroundSettingsModalProps> = (
             </span>
             <input
                 type="range"
+                className="range"
                 min={min}
                 max={max}
                 value={settings[key]}
+                style={rangeFill(settings[key], min, max)}
                 onChange={event => updateSetting(key, Number(event.target.value))}
             />
         </label>
     );
 
     return (
-        <div className="background-modal-backdrop" onMouseDown={event => {
-            if (event.target === event.currentTarget) onClose();
-        }}>
-            <section className="background-modal" role="dialog" aria-modal="true" aria-labelledby="background-modal-title">
-                <header className="background-modal-header">
-                    <div>
-                        <h2 id="background-modal-title">Фон: {title}</h2>
-                        <p>Выберите изображение и настройте его отображение</p>
+        <Sheet
+            title={`Фон · ${title}`}
+            subtitle="Выберите изображение и настройте его отображение"
+            icon={<ImageIcon />}
+            iconColor="#FF375F"
+            onClose={onClose}
+            width={640}
+            footer={<SheetActions onCancel={onClose} onConfirm={handleSave} confirmLabel="Сохранить" />}
+        >
+            <div className="background-preview" aria-label="Предпросмотр фона">
+                {settings.image ? (
+                    <img src={settings.image} alt="" style={backgroundImageStyle(settings)} />
+                ) : (
+                    <div className="background-preview-empty">
+                        <ImagePlus />
+                        <span>Предпросмотр появится здесь</span>
                     </div>
-                    <button type="button" className="header-btn" onClick={onClose} aria-label="Закрыть">
-                        <X className="w-4 h-4" />
+                )}
+                <div style={{ backgroundColor: `rgba(0, 0, 0, ${settings.dim / 100})` }} />
+                <span className="background-preview-title">{title}</span>
+            </div>
+
+            <div className="btn-row">
+                <label className="btn">
+                    <ImagePlus />
+                    {settings.image ? 'Заменить фото' : 'Загрузить фото'}
+                    <input type="file" accept="image/*" hidden onChange={handleImageChange} />
+                </label>
+                {settings.image && (
+                    <button
+                        type="button"
+                        className="btn btn-ghost-danger"
+                        onClick={() => {
+                            setSettings({ ...DEFAULT_BACKGROUND_SETTINGS });
+                            setError('');
+                        }}
+                    >
+                        <Trash2 />
+                        Удалить фото
                     </button>
-                </header>
+                )}
+            </div>
 
-                <div className="background-modal-body">
-                    <div className="background-preview" aria-label="Предпросмотр фона">
-                        {settings.image ? (
-                            <img
-                                src={settings.image}
-                                alt=""
-                                style={{
-                                    objectPosition: `${settings.positionX}% ${settings.positionY}%`,
-                                    transform: `scale(${settings.zoom / 100})`,
-                                    filter: `blur(${settings.blur}px)`,
-                                }}
-                            />
-                        ) : (
-                            <div className="background-preview-empty">
-                                <ImagePlus />
-                                <span>Предпросмотр появится здесь</span>
-                            </div>
-                        )}
-                        <div style={{ backgroundColor: `rgba(0, 0, 0, ${settings.dim / 100})` }} />
-                    </div>
+            <div className="background-controls">
+                {renderSlider('Кадрирование по горизонтали', 'positionX', 0, 100, '%')}
+                {renderSlider('Кадрирование по вертикали', 'positionY', 0, 100, '%')}
+                {renderSlider('Масштаб', 'zoom', 100, 200, '%')}
+                {renderSlider('Размытие', 'blur', 0, 20, ' px')}
+                {renderSlider('Затемнение', 'dim', 0, 80, '%')}
+            </div>
 
-                    <div className="background-image-actions">
-                        <label className="background-upload-button">
-                            <ImagePlus className="w-4 h-4" />
-                            {settings.image ? 'Заменить фото' : 'Загрузить фото'}
-                            <input type="file" accept="image/*" onChange={handleImageChange} />
-                        </label>
-                        {settings.image && (
-                            <button
-                                type="button"
-                                className="background-remove-button"
-                                onClick={() => {
-                                    setSettings({ ...DEFAULT_BACKGROUND_SETTINGS });
-                                    setError('');
-                                }}
-                            >
-                                <Trash2 className="w-4 h-4" />
-                                Удалить фото
-                            </button>
-                        )}
-                    </div>
-
-                    <div className="background-controls">
-                        {renderSlider('Кадрирование по горизонтали', 'positionX', 0, 100, '%')}
-                        {renderSlider('Кадрирование по вертикали', 'positionY', 0, 100, '%')}
-                        {renderSlider('Масштаб', 'zoom', 100, 200, '%')}
-                        {renderSlider('Размытие', 'blur', 0, 20, ' px')}
-                        {renderSlider('Затемнение', 'dim', 0, 80, '%')}
-                    </div>
-
-                    {error && <p className="background-modal-error" role="alert">{error}</p>}
-                </div>
-
-                <footer className="background-modal-footer">
-                    <button type="button" className="background-cancel-button" onClick={onClose}>Отмена</button>
-                    <button type="button" className="background-save-button" onClick={handleSave}>Сохранить</button>
-                </footer>
-            </section>
-        </div>
+            {error && <p className="sheet-error" role="alert">{error}</p>}
+        </Sheet>
     );
 };

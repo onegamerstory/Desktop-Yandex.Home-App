@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Download, FolderOpen, X } from 'lucide-react';
+import { Download, FolderOpen } from 'lucide-react';
+import { Sheet } from '../ui/Sheet';
 import type { DownloadedUpdate, UpdateDownloadProgress } from '../../types/electron-api';
 
 interface UpdateDownloadActionProps {
@@ -111,6 +112,10 @@ export const UpdateDownloadAction: React.FC<UpdateDownloadActionProps> = ({ vers
   };
 
   const instructions = downloadedUpdate ? getUpdateInstructions(downloadedUpdate) : null;
+  const dismiss = () => {
+    setDownloadedUpdate(null);
+    setError(null);
+  };
 
   return (
     <>
@@ -126,85 +131,41 @@ export const UpdateDownloadAction: React.FC<UpdateDownloadActionProps> = ({ vers
       </button>
 
       {(downloadedUpdate || error) && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50" role="dialog" aria-modal="true" aria-labelledby="update-download-title">
-          <div className="mx-4 flex max-h-[90vh] w-full max-w-md flex-col rounded-lg bg-white shadow-xl dark:bg-surface">
-            <div className="flex items-center justify-between border-b border-gray-200 p-6 dark:border-border-soft">
-              <h2 id="update-download-title" className="text-xl font-bold text-slate-900 dark:text-card-fg">
-                {instructions?.title || 'Не удалось скачать обновление'}
-              </h2>
-              <button
-                type="button"
-                onClick={() => {
-                  setDownloadedUpdate(null);
-                  setError(null);
-                }}
-                className="rounded-lg p-1 transition-colors hover:bg-gray-100 dark:hover:bg-white/10"
-                title="Закрыть"
-                aria-label="Закрыть"
-              >
-                <X className="h-5 w-5 text-slate-600 dark:text-muted" />
+        <Sheet
+          title={instructions?.title || 'Не удалось скачать обновление'}
+          icon={<Download />}
+          iconColor={error ? '#FF453A' : '#30D158'}
+          onClose={dismiss}
+          footer={
+            <>
+              <button type="button" className="btn" onClick={dismiss}>
+                {instructions?.action ? 'Позже' : 'Понятно'}
               </button>
-            </div>
-
-            <div className="space-y-4 overflow-y-auto p-6">
-              {downloadedUpdate && instructions && (
-                <>
-                  <p className="text-sm text-slate-700 dark:text-card-fg">{instructions.message}</p>
-                  <p className="break-all rounded-lg bg-gray-100 p-3 text-xs text-slate-600 dark:bg-surface-warm dark:text-muted">
-                    Файл: {downloadedUpdate.fileName}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={showDownloadedUpdate}
-                    disabled={isShowingDownloadedUpdate}
-                    className="flex w-full items-center justify-center gap-2 rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-gray-100 disabled:cursor-wait disabled:opacity-60 dark:border-border-soft dark:text-card-fg dark:hover:bg-white/10"
-                  >
-                    <FolderOpen className="h-4 w-4" />
-                    {isShowingDownloadedUpdate ? 'Открытие папки…' : 'Показать файл в папке'}
-                  </button>
-                </>
-              )}
-              {error && (
-                <p className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800 dark:border-red-500/20 dark:bg-red-500/10 dark:text-red-400" role="alert">
-                  {error}
-                </p>
-              )}
-            </div>
-
-            <div className="flex gap-3 border-t border-gray-200 p-6 dark:border-border-soft">
               {instructions?.action && (
-                <button
-                  type="button"
-                  onClick={installUpdate}
-                  disabled={isInstalling}
-                  className="flex-1 rounded-lg bg-[#176f91] px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-[#145a72] disabled:cursor-wait disabled:opacity-60 dark:bg-primary dark:hover:bg-primary-hover"
-                >
+                <button type="button" className="btn btn-primary" onClick={installUpdate} disabled={isInstalling}>
                   {isInstalling ? 'Подготовка…' : instructions.action}
                 </button>
               )}
               {error && !downloadedUpdate && (
-                <button
-                  type="button"
-                  onClick={downloadUpdate}
-                  disabled={isDownloading}
-                  className="flex-1 rounded-lg bg-[#176f91] px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-[#145a72] disabled:opacity-60 dark:bg-primary dark:hover:bg-primary-hover"
-                >
+                <button type="button" className="btn btn-primary" onClick={downloadUpdate} disabled={isDownloading}>
                   Повторить
                 </button>
               )}
-              <button
-                type="button"
-                onClick={() => {
-                  setDownloadedUpdate(null);
-                  setError(null);
-                }}
-                className="flex-1 rounded-lg bg-gray-200 px-4 py-2 text-sm font-medium text-slate-900 transition-colors hover:bg-gray-300 dark:bg-white/10 dark:text-card-fg dark:hover:bg-white/15"
-              >
-                {instructions?.action ? 'Позже' : 'Понятно'}
+            </>
+          }
+        >
+          {downloadedUpdate && instructions && (
+            <>
+              <p className="sheet-text">{instructions.message}</p>
+              <p className="sheet-code">Файл: {downloadedUpdate.fileName}</p>
+              <button type="button" className="btn" onClick={showDownloadedUpdate} disabled={isShowingDownloadedUpdate}>
+                <FolderOpen />
+                {isShowingDownloadedUpdate ? 'Открытие папки…' : 'Показать файл в папке'}
               </button>
-            </div>
-          </div>
-        </div>
+            </>
+          )}
+          {error && <p className="sheet-error" role="alert">{error}</p>}
+        </Sheet>
       )}
     </>
   );

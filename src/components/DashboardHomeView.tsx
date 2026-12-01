@@ -3,10 +3,10 @@ import { YandexRoom, YandexDevice, YandexGroup, YandexScenario } from '../types/
 import { ScenarioCard } from './cards/ScenarioCard';
 import { GroupCard } from './cards/GroupCard';
 import { DeviceCardAdapter } from './cards/DeviceCardAdapter';
+import { DeviceGrid } from './cards/DeviceGrid';
 import { useDashboardContext } from '../contexts/DashboardContext';
 import { UseDashboardStateReturn } from '../hooks/useDashboardState';
-import { isLightGroup, isSensorDevice } from '../constants';
-import { Building2, SquareSquare, ScrollText, Lightbulb, Star, ChevronRight, ChevronDown, Image as ImageIcon } from 'lucide-react';
+import { Building2, SquareSquare, ScrollText, Lightbulb, Star, ChevronDown, Image as ImageIcon } from 'lucide-react';
 
 interface DashboardHomeViewProps {
     state: UseDashboardStateReturn;
@@ -28,6 +28,13 @@ interface DashboardHomeViewProps {
     hasFavoriteSensors: boolean;
     onOpenBackgroundSettings: (roomId: string) => void;
 }
+
+const SubsectionHeader: React.FC<{ title: string; count: number }> = ({ title, count }) => (
+    <div className="subsection-header">
+        {title}
+        <span className="section-count">{count}</span>
+    </div>
+);
 
 export const DashboardHomeView: React.FC<DashboardHomeViewProps> = ({
     state,
@@ -52,20 +59,50 @@ export const DashboardHomeView: React.FC<DashboardHomeViewProps> = ({
     const ctx = useDashboardContext();
 
     // ---- Render helpers ----
+    const renderDevice = (dev: YandexDevice) => (
+        <DeviceCardAdapter key={dev.id} device={dev} onToggle={ctx.onToggleDevice} isFavorite={ctx.favoriteDeviceIds.includes(dev.id)} onToggleFavorite={ctx.onToggleDeviceFavorite} onOpenSettings={state.handleOpenDeviceSettings} onOpenCameraStream={state.openCameraStream} isEditMode={state.edit.isEditMode} iconHiddenState={state.getIconHiddenState(`device_${dev.id}`)} onToggleVisibility={() => state.toggleCardVisibility(`device_${dev.id}`)} sensorDisplayConfig={state.sensorDisplayConfig} />
+    );
+
+    const stats = [
+        { label: 'Домов', value: ctx.households.length, icon: <Building2 />, color: '#8E8E93' },
+        { label: 'Комнат', value: roomsForHome.length, icon: <SquareSquare />, color: '#0A84FF' },
+        { label: 'Сценариев', value: activeScenarios.length, icon: <ScrollText />, color: 'var(--accent)' },
+        { label: 'Устройств', value: devicesForHome.length, icon: <Lightbulb />, color: '#FF9F0A' },
+    ];
+
+    const renderGroup = (group: YandexGroup) => (
+        <GroupCard
+            key={group.id}
+            group={group}
+            devices={devicesForHome}
+            onToggleGroup={ctx.onToggleGroup}
+            onToggleDevice={ctx.onToggleDevice}
+            favoriteDeviceIds={ctx.favoriteDeviceIds}
+            onToggleDeviceFavorite={ctx.onToggleDeviceFavorite}
+            isFavorite={ctx.favoriteGroupIds.includes(group.id)}
+            onToggleFavorite={ctx.onToggleGroupFavorite}
+            onOpenSettings={state.handleOpenDeviceSettings}
+            onOpenCameraStream={state.openCameraStream}
+            sensorDisplayConfig={state.sensorDisplayConfig}
+            onOpenGroupSettings={g => state.openGroupSettings(g, devicesForHome)}
+            isEditMode={state.edit.isEditMode}
+            getEffectiveHidden={state.getEffectiveHidden}
+            getIconHiddenState={state.getIconHiddenState}
+            onToggleDeviceVisibility={state.toggleCardVisibility}
+        />
+    );
+
     const renderStatsRow = () => (
         <div className="stats-row">
-            <div className="stat-chip">
-                <Building2 /> Домов: {ctx.households.length}
-            </div>
-            <div className="stat-chip">
-                <SquareSquare /> Комнат: {roomsForHome.length}
-            </div>
-            <div className="stat-chip">
-                <ScrollText /> Сценариев: {activeScenarios.length}
-            </div>
-            <div className="stat-chip">
-                <Lightbulb /> Устройств: {devicesForHome.length}
-            </div>
+            {stats.map(stat => (
+                <div key={stat.label} className="stat-chip">
+                    <span className="stat-chip-icon" style={{ background: stat.color }}>{stat.icon}</span>
+                    <span className="stat-chip-text">
+                        <span className="stat-chip-label">{stat.label}</span>
+                        <span className="stat-chip-value">{stat.value}</span>
+                    </span>
+                </div>
+            ))}
         </div>
     );
 
@@ -81,29 +118,17 @@ export const DashboardHomeView: React.FC<DashboardHomeViewProps> = ({
                 {/* Sensors — first at the top */}
                 {visibleFavoriteSensorDevices.length > 0 && (
                     <>
-                        <div className="section-header" style={{ marginBottom: 10 }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                <span style={{ fontSize: 14, fontWeight: 600, color: 'rgba(255,255,255,0.8)' }}>Датчики</span>
-                                <span className="section-count">{visibleFavoriteSensorDevices.length}</span>
-                            </div>
-                        </div>
-                        <div className="device-grid" style={{ marginBottom: 16 }}>
-                            {visibleFavoriteSensorDevices.map(device => (
-                                <DeviceCardAdapter key={device.id} device={device} onToggle={ctx.onToggleDevice} isFavorite={true} onToggleFavorite={ctx.onToggleDeviceFavorite} onOpenSettings={state.handleOpenDeviceSettings} onOpenCameraStream={state.openCameraStream} isEditMode={state.edit.isEditMode} iconHiddenState={state.getIconHiddenState(`device_${device.id}`)} onToggleVisibility={() => state.toggleCardVisibility(`device_${device.id}`)} sensorDisplayConfig={state.sensorDisplayConfig} />
-                            ))}
+                        <SubsectionHeader title="Датчики" count={visibleFavoriteSensorDevices.length} />
+                        <div className="device-grid">
+                            {visibleFavoriteSensorDevices.map(renderDevice)}
                         </div>
                     </>
                 )}
 
                 {visibleFavoriteScenarios.length > 0 && (
                     <>
-                        <div className="section-header" style={{ marginBottom: 10 }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                <span style={{ fontSize: 14, fontWeight: 600, color: 'rgba(255,255,255,0.8)' }}>Сценарии</span>
-                                <span className="section-count">{visibleFavoriteScenarios.length}</span>
-                            </div>
-                        </div>
-                        <div className="scenario-grid" style={{ marginBottom: 16 }}>
+                        <SubsectionHeader title="Сценарии" count={visibleFavoriteScenarios.length} />
+                        <div className="scenario-grid">
                             {visibleFavoriteScenarios.map(scenario => (
                                 <ScenarioCard
                                     key={scenario.id}
@@ -122,53 +147,17 @@ export const DashboardHomeView: React.FC<DashboardHomeViewProps> = ({
 
                 {visibleFavoriteNonSensorDevices.length > 0 && (
                     <>
-                        <div className="section-header" style={{ marginBottom: 10 }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                <span style={{ fontSize: 14, fontWeight: 600, color: 'rgba(255,255,255,0.8)' }}>Устройства</span>
-                                <span className="section-count">{visibleFavoriteNonSensorDevices.length}</span>
-                            </div>
-                        </div>
-                        <div className="device-grid" style={{ marginBottom: 16 }}>
-                            {visibleFavoriteNonSensorDevices.map(device => (
-                                <DeviceCardAdapter key={device.id} device={device} onToggle={ctx.onToggleDevice} isFavorite={true} onToggleFavorite={ctx.onToggleDeviceFavorite} onOpenSettings={state.handleOpenDeviceSettings} onOpenCameraStream={state.openCameraStream} isEditMode={state.edit.isEditMode} iconHiddenState={state.getIconHiddenState(`device_${device.id}`)} onToggleVisibility={() => state.toggleCardVisibility(`device_${device.id}`)} sensorDisplayConfig={state.sensorDisplayConfig} />
-                            ))}
+                        <SubsectionHeader title="Устройства" count={visibleFavoriteNonSensorDevices.length} />
+                        <div className="device-grid">
+                            {visibleFavoriteNonSensorDevices.map(renderDevice)}
                         </div>
                     </>
                 )}
 
                 {visibleFavoriteGroups.length > 0 && (
                     <>
-                        <div className="section-header" style={{ marginBottom: 10 }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                <span style={{ fontSize: 14, fontWeight: 600, color: 'rgba(255,255,255,0.8)' }}>Группы</span>
-                                <span className="section-count">{visibleFavoriteGroups.length}</span>
-                            </div>
-                        </div>
-                        {visibleFavoriteGroups.map(group => (
-                            <GroupCard
-                                key={group.id}
-                                group={group}
-                                devices={devicesForHome}
-                                onToggleGroup={ctx.onToggleGroup}
-                                onToggleDevice={ctx.onToggleDevice}
-                                favoriteDeviceIds={ctx.favoriteDeviceIds}
-                                onToggleDeviceFavorite={ctx.onToggleDeviceFavorite}
-                                isFavorite={true}
-                                onToggleFavorite={ctx.onToggleGroupFavorite}
-                                onOpenSettings={state.handleOpenDeviceSettings}
-                                onOpenCameraStream={state.openCameraStream}
-                                onOpenGroupSettings={(g) => {
-                                    const gDevices = devicesForHome.filter(d => g.devices.includes(d.id));
-                                    if (isLightGroup(gDevices)) state.openGroupLightSettings(g);
-                                    else if (gDevices.length > 0 && gDevices.every(d => d.type === 'devices.types.thermostat.ac' || d.type === 'devices.types.thermostat')) state.openGroupThermostatSettings(g);
-                                    else if (gDevices.length > 0 && gDevices.every(d => d.type === 'devices.types.ventilation.fan')) state.openGroupFanSettings(g);
-                                }}
-                                isEditMode={state.edit.isEditMode}
-                                getEffectiveHidden={state.getEffectiveHidden}
-                                getIconHiddenState={state.getIconHiddenState}
-                                onToggleDeviceVisibility={state.toggleCardVisibility}
-                            />
-                        ))}
+                        <SubsectionHeader title="Группы" count={visibleFavoriteGroups.length} />
+                        {visibleFavoriteGroups.map(renderGroup)}
                     </>
                 )}
             </section>
@@ -196,9 +185,11 @@ export const DashboardHomeView: React.FC<DashboardHomeViewProps> = ({
 
                 return (
                     <div key={room.id} className="room-section">
-                        <div className="room-header" onClick={() => state.toggleRoom(room.id)}>
-                            {isRoomCollapsed ? <ChevronRight className="w-4 h-4" style={{ color: 'rgba(255,255,255,0.5)' }} /> : <ChevronDown className="w-4 h-4" style={{ color: 'rgba(255,255,255,0.5)' }} />}
-                            <h2>{room.name}</h2>
+                        <div className="room-header">
+                            <button type="button" className="room-header-toggle" onClick={() => state.toggleRoom(room.id)} aria-expanded={!isRoomCollapsed}>
+                                <h2>{room.name}</h2>
+                                <ChevronDown className={`chevron ${isRoomCollapsed ? 'is-collapsed' : ''}`} />
+                            </button>
                             <span className="room-count">{roomDevices.length}</span>
                             <button
                                 type="button"
@@ -215,41 +206,12 @@ export const DashboardHomeView: React.FC<DashboardHomeViewProps> = ({
                         </div>
                         {!isRoomCollapsed && (
                             <>
-                                {standaloneDevices.length > 0 && (
-                                    <div className="device-grid" style={{ marginBottom: 16 }}>
-                                        {standaloneDevices
-                                            .filter(d => !state.getEffectiveHidden(`device_${d.id}`))
-                                            .map(dev => (
-                                                <DeviceCardAdapter key={dev.id} device={dev} onToggle={ctx.onToggleDevice} isFavorite={ctx.favoriteDeviceIds.includes(dev.id)} onToggleFavorite={ctx.onToggleDeviceFavorite} onOpenSettings={state.handleOpenDeviceSettings} onOpenCameraStream={state.openCameraStream} isEditMode={state.edit.isEditMode} iconHiddenState={state.getIconHiddenState(`device_${dev.id}`)} onToggleVisibility={() => state.toggleCardVisibility(`device_${dev.id}`)} sensorDisplayConfig={state.sensorDisplayConfig} />
-                                            ))}
-                                    </div>
-                                )}
+                                <DeviceGrid
+                                    devices={standaloneDevices.filter(d => !state.getEffectiveHidden(`device_${d.id}`))}
+                                    renderDevice={renderDevice}
+                                />
 
-                                {roomGroups.map(group => (
-                                    <GroupCard
-                                        key={group.id}
-                                        group={group}
-                                        devices={devicesForHome}
-                                        onToggleGroup={ctx.onToggleGroup}
-                                        onToggleDevice={ctx.onToggleDevice}
-                                        favoriteDeviceIds={ctx.favoriteDeviceIds}
-                                        onToggleDeviceFavorite={ctx.onToggleDeviceFavorite}
-                                        isFavorite={ctx.favoriteGroupIds.includes(group.id)}
-                                        onToggleFavorite={ctx.onToggleGroupFavorite}
-                                        onOpenSettings={state.handleOpenDeviceSettings}
-                                        onOpenCameraStream={state.openCameraStream}
-                                        onOpenGroupSettings={(g) => {
-                                            const gDevices = devicesForHome.filter(d => g.devices.includes(d.id));
-                                            if (isLightGroup(gDevices)) state.openGroupLightSettings(g);
-                                            else if (gDevices.length > 0 && gDevices.every(d => d.type === 'devices.types.thermostat.ac' || d.type === 'devices.types.thermostat')) state.openGroupThermostatSettings(g);
-                                            else if (gDevices.length > 0 && gDevices.every(d => d.type === 'devices.types.ventilation.fan')) state.openGroupFanSettings(g);
-                                        }}
-                                        isEditMode={state.edit.isEditMode}
-                                        getEffectiveHidden={state.getEffectiveHidden}
-                                        getIconHiddenState={state.getIconHiddenState}
-                                        onToggleDeviceVisibility={state.toggleCardVisibility}
-                                    />
-                                ))}
+                                {roomGroups.map(renderGroup)}
                             </>
                         )}
                     </div>
@@ -263,19 +225,18 @@ export const DashboardHomeView: React.FC<DashboardHomeViewProps> = ({
                 if (unassignedDevices.length === 0) return null;
                 return (
                     <div className="room-section">
-                        <div className="room-header" onClick={state.toggleUnassignedDevices}>
-                            {state.collapse.isUnassignedDevicesCollapsed ? <ChevronRight className="w-4 h-4" style={{ color: 'rgba(255,255,255,0.5)' }} /> : <ChevronDown className="w-4 h-4" style={{ color: 'rgba(255,255,255,0.5)' }} />}
-                            <h2>Без комнаты</h2>
+                        <div className="room-header">
+                            <button type="button" className="room-header-toggle" onClick={state.toggleUnassignedDevices} aria-expanded={!state.collapse.isUnassignedDevicesCollapsed}>
+                                <h2>Без комнаты</h2>
+                                <ChevronDown className={`chevron ${state.collapse.isUnassignedDevicesCollapsed ? 'is-collapsed' : ''}`} />
+                            </button>
                             <span className="room-count">{unassignedDevices.length}</span>
                         </div>
                         {!state.collapse.isUnassignedDevicesCollapsed && (
-                            <div className="device-grid">
-                                {unassignedDevices
-                                    .filter(d => !state.getEffectiveHidden(`device_${d.id}`))
-                                    .map(dev => (
-                                        <DeviceCardAdapter key={dev.id} device={dev} onToggle={ctx.onToggleDevice} isFavorite={ctx.favoriteDeviceIds.includes(dev.id)} onToggleFavorite={ctx.onToggleDeviceFavorite} onOpenSettings={state.handleOpenDeviceSettings} onOpenCameraStream={state.openCameraStream} isEditMode={state.edit.isEditMode} iconHiddenState={state.getIconHiddenState(`device_${dev.id}`)} onToggleVisibility={() => state.toggleCardVisibility(`device_${dev.id}`)} sensorDisplayConfig={state.sensorDisplayConfig} />
-                                    ))}
-                            </div>
+                            <DeviceGrid
+                                devices={unassignedDevices.filter(d => !state.getEffectiveHidden(`device_${d.id}`))}
+                                renderDevice={renderDevice}
+                            />
                         )}
                     </div>
                 );
@@ -283,13 +244,13 @@ export const DashboardHomeView: React.FC<DashboardHomeViewProps> = ({
 
             {/* Scenarios Section */}
             {activeScenarios.length > 0 && (
-                <section style={{ marginTop: 32 }}>
-                    <div className="section-header">
-                        <button onClick={state.toggleScenarios} style={{ display: 'flex', alignItems: 'center', gap: 8, border: 'none', background: 'none', cursor: 'pointer', padding: 0 }}>
-                            {state.collapse.isScenariosCollapsed ? <ChevronRight className="w-4 h-4" style={{ color: 'rgba(255,255,255,0.5)' }} /> : <ChevronDown className="w-4 h-4" style={{ color: 'rgba(255,255,255,0.5)' }} />}
+                <section className="room-section">
+                    <div className="room-header">
+                        <button type="button" className="room-header-toggle" onClick={state.toggleScenarios} aria-expanded={!state.collapse.isScenariosCollapsed}>
                             <h2>Сценарии</h2>
-                            <span className="section-count">{activeScenarios.filter(s => !state.getEffectiveHidden(`scenario_${s.id}`)).length}</span>
+                            <ChevronDown className={`chevron ${state.collapse.isScenariosCollapsed ? 'is-collapsed' : ''}`} />
                         </button>
+                        <span className="room-count">{activeScenarios.filter(s => !state.getEffectiveHidden(`scenario_${s.id}`)).length}</span>
                     </div>
                     {!state.collapse.isScenariosCollapsed && (
                         <>

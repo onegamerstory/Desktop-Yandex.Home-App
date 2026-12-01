@@ -14,17 +14,7 @@ export const getCameraPrivacyControl = (device: YandexDevice): CameraPrivacyCont
         return null;
     }
 
-    const toggleCapability = device.capabilities.find((cap) => {
-        if (cap.type !== 'devices.capabilities.toggle') {
-            return false;
-        }
-        const instance = getCapabilityInstance(cap);
-        if (instance && PRIVACY_INSTANCE_KEYS.has(instance)) {
-            return true;
-        }
-        const name = ((cap.parameters as { name?: string } | undefined)?.name ?? '').toLowerCase();
-        return name.includes('приват') || name.includes('privacy');
-    });
+    const toggleCapability = getCameraPrivacyCapability(device);
 
     const hasOnOff = device.capabilities.some((cap) => cap.type === 'devices.capabilities.on_off');
 

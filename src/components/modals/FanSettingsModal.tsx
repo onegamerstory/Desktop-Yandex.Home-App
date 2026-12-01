@@ -1,147 +1,47 @@
-import React, { useState, useEffect } from 'react';
-import { YandexDevice, YandexCapability, YandexModeCapabilityParameters } from '../../types/index';
-import { 
-  X, 
-  Wind, 
-  Volume2, 
-  Zap, 
-  Settings, 
-  Fan,
-  Gauge,
-  Rotate3D,
-  Pause,
-} from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import { YandexDevice, YandexGroup } from '../../types/index';
+import { Check, Fan, Rotate3d, Settings } from 'lucide-react';
 import { loadModalPreferences, saveModalPreferences } from '../../utils/modalPreferences';
+import { pluralize } from '../../utils/dataUtils';
+import { ToggleSwitch } from '../ToggleSwitch';
+import { Sheet, SheetActions, SheetLabel } from '../ui/Sheet';
+import { FAN_SPEED_ICONS, findModeCapability, getModes, getModeValue } from './ThermostatSettingsModal';
 
-interface FanSettingsModalProps {
-  device: YandexDevice;
+type FanAction = { instance: string; value: any; type?: string };
+
+interface FanSettingsSheetProps {
+  device: YandexDevice | null;
+  title: string;
+  subtitle: string;
+  preferencesKey: string;
   isOpen: boolean;
   onClose: () => void;
-  onApply: (modeActions: Array<{ instance: string; value: any; type?: string }>, turnOn?: boolean) => Promise<void>;
+  onApply: (modeActions: FanAction[], turnOn?: boolean) => Promise<void>;
 }
 
-export const FanSettingsModal: React.FC<FanSettingsModalProps> = ({
+/** Fan settings sheet shared by a single fan and a group of fans. */
+export const FanSettingsSheet: React.FC<FanSettingsSheetProps> = ({
   device,
+  title,
+  subtitle,
+  preferencesKey,
   isOpen,
   onClose,
   onApply,
 }) => {
-  const preferencesKey = `dashboard:modal-preferences:fan:${device.id}`;
-  const [fanSpeed, setFanSpeed] = useState<string>('');
-  const [oscillation, setOscillation] = useState<boolean>(false);
+  const [fanSpeed, setFanSpeed] = useState('');
+  const [oscillation, setOscillation] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [preferencesReady, setPreferencesReady] = useState(false);
-  const isApplyingRef = React.useRef(false);
+  const isApplyingRef = useRef(false);
 
-  // Получаем mode capability для скорости вентилятора
-  const modeCapabilities = device.capabilities.filter(
-    (cap) => cap.type === 'devices.capabilities.mode'
-  ) as Array<YandexCapability & { parameters?: YandexModeCapabilityParameters }>;
-
-  // Находим capability для скорости вентилятора
-  const findCapabilityByInstance = (instance: string) => {
-    return modeCapabilities.find((cap) => {
-      const params = cap.parameters as any;
-      return params?.instance === instance;
-    });
-  };
-
-  const fanSpeedCap = findCapabilityByInstance('fan_speed');
-
-  // Получаем toggle capability для oscillation
-  const oscillationCapability = device.capabilities.find(
+  const fanSpeedCap = findModeCapability(device, 'fan_speed');
+  const fanSpeedModes = getModes(fanSpeedCap);
+  const oscillationCapability = device?.capabilities.find(
     (cap) => cap.type === 'devices.capabilities.toggle' && (cap.parameters as any)?.instance === 'oscillation'
   );
+  const getCurrentOscillation = (): boolean => ((oscillationCapability?.state as any)?.value as boolean) ?? false;
 
-  // Получаем текущее значение скорости вентилятора
-  const getCurrentFanSpeed = (): string => {
-    const cap = fanSpeedCap;
-    if (cap && cap.state) {
-      const state = cap.state as any;
-      return (state.value as string) || '';
-    }
-    return '';
-  };
-
-  // Получаем текущее значение oscillation
-  const getCurrentOscillation = (): boolean => {
-    if (oscillationCapability && oscillationCapability.state) {
-      const state = oscillationCapability.state as any;
-      return (state.value as boolean) ?? false;
-    }
-    return false;
-  };
-
-  // Получаем массив modes из capability
-  const getModes = (cap: YandexCapability | undefined): Array<{ value: string; name: string }> => {
-    if (!cap || !cap.parameters) return [];
-    const params = cap.parameters as any;
-    
-    if (Array.isArray(params.modes)) {
-      return params.modes;
-    }
-    
-    return [];
-  };
-
-  const fanSpeedModes = getModes(fanSpeedCap);
-
-  // Маппинг иконок для режимов скорости
-  const getFanSpeedIcon = (value: string) => {
-    switch (value) {
-      case 'auto': return Settings;
-      case 'high': return Gauge;
-      case 'low': return Wind;
-      case 'medium': return Fan;
-      case 'quiet': return Volume2;
-      case 'turbo': return Zap;
-      default: return Wind;
-    }
-  };
-
-  // Компонент для отображения иконки режима
-  const ModeIconButton: React.FC<{
-    label: string;
-    icon: React.ComponentType<{ className?: string }>;
-    isSelected: boolean;
-    onClick: () => void;
-  }> = ({ label, icon: Icon, isSelected, onClick }) => {
-    return (
-      <button
-        type="button"
-        onClick={onClick}
-        className={`
-          flex flex-col items-center gap-2 p-3 rounded-lg border-2 transition-all duration-200
-          ${isSelected 
-            ? 'border-[#176f91] dark:border-control-accent bg-[#176f91]/10 dark:bg-control-accent/20 shadow-md scale-105'
-            : 'border-gray-200 dark:border-border bg-white dark:bg-surface hover:border-gray-300 dark:hover:border-border opacity-60 hover:opacity-80'
-          }
-        `}
-        title={label}
-      >
-        <Icon 
-          className={`
-            w-7 h-7 transition-all duration-200
-            ${isSelected 
-              ? 'text-[#176f91] dark:text-control-accent opacity-100'
-              : 'text-gray-400 dark:text-muted opacity-50'
-            }
-          `} 
-        />
-        <span className={`
-          text-xs font-medium transition-all duration-200
-          ${isSelected 
-            ? 'text-[#176f91] dark:text-control-accent opacity-100'
-            : 'text-gray-500 dark:text-muted opacity-60'
-          }
-        `}>
-          {label}
-        </span>
-      </button>
-    );
-  };
-
-  // Инициализация значений при открытии модального окна
   useEffect(() => {
     if (!isOpen) {
       setPreferencesReady(false);
@@ -152,7 +52,7 @@ export const FanSettingsModal: React.FC<FanSettingsModalProps> = ({
     setFanSpeed(
       saved.fanSpeed && fanSpeedModes.some(mode => mode.value === saved.fanSpeed)
         ? saved.fanSpeed
-        : getCurrentFanSpeed()
+        : getModeValue(fanSpeedCap)
     );
     setOscillation(typeof saved.oscillation === 'boolean' ? saved.oscillation : getCurrentOscillation());
     setPreferencesReady(true);
@@ -167,43 +67,27 @@ export const FanSettingsModal: React.FC<FanSettingsModalProps> = ({
 
   const handleApply = async () => {
     // Предотвращаем двойной клик
-    if (isApplyingRef.current) {
-      return;
-    }
+    if (isApplyingRef.current) return;
 
-    // Получаем текущие значения
-    const currentFanSpeed = getCurrentFanSpeed();
-    const currentOscillation = getCurrentOscillation();
-    
-    const modeActions: Array<{ instance: string; value: any; type?: string }> = [];
-
+    const modeActions: FanAction[] = [];
     // Отправляем только измененные параметры
-    if (fanSpeedCap && fanSpeed && fanSpeed !== currentFanSpeed) {
+    if (fanSpeedCap && fanSpeed && fanSpeed !== getModeValue(fanSpeedCap)) {
       modeActions.push({ instance: 'fan_speed', value: fanSpeed });
     }
-
-    if (oscillationCapability && oscillation !== currentOscillation) {
-      modeActions.push({ 
-        instance: 'oscillation', 
-        value: oscillation,
-        type: 'devices.capabilities.toggle'
-      });
+    if (oscillationCapability && oscillation !== getCurrentOscillation()) {
+      modeActions.push({ instance: 'oscillation', value: oscillation, type: 'devices.capabilities.toggle' });
     }
+    if (modeActions.length === 0) return;
 
-    if (modeActions.length === 0) {
-      return;
-    }
-
-    // Проверяем, включено ли устройство
-    const onOffCap = device.capabilities.find(cap => cap.type === 'devices.capabilities.on_off');
+    // Включаем устройство только если оно выключено
+    const onOffCap = device?.capabilities.find(cap => cap.type === 'devices.capabilities.on_off');
     const isDeviceOn = onOffCap ? (onOffCap.state as any)?.value === true : true;
-    const shouldTurnOn = !isDeviceOn;
 
     isApplyingRef.current = true;
     setIsLoading(true);
     try {
-      await onApply(modeActions, shouldTurnOn); // Включаем устройство только если оно выключено
-      onClose(); // Закрываем модальное окно после успешного применения
+      await onApply(modeActions, !isDeviceOn);
+      onClose();
     } catch (error) {
       console.error('Ошибка при применении настроек вентилятора:', error);
     } finally {
@@ -212,144 +96,114 @@ export const FanSettingsModal: React.FC<FanSettingsModalProps> = ({
     }
   };
 
+  // Speed levels for the vertical pill (bottom → top); "auto" is shown as a fully filled pill.
+  const levels = fanSpeedModes.filter(mode => mode.value !== 'auto');
+  const isAuto = fanSpeed === 'auto';
+  const selectedLevel = levels.findIndex(mode => mode.value === fanSpeed);
+  const selectedName = fanSpeedModes.find(mode => mode.value === fanSpeed)?.name || '—';
+  // List mirrors the pill: "auto" on top, then from the fastest (top) to the slowest (bottom).
+  const listModes = [...fanSpeedModes.filter(mode => mode.value === 'auto'), ...[...levels].reverse()];
+
   return (
-    <div className="fixed inset-0 z-[100] bg-black/50 dark:bg-black/70 flex items-center justify-center backdrop-blur-sm">
-      <div className="bg-white dark:bg-surface border border-gray-200 dark:border-border-soft rounded-2xl p-6 w-full max-w-lg shadow-2xl animate-in fade-in zoom-in duration-300">
-        {/* Header */}
-        <div className="flex items-start justify-between mb-6">
-          <div>
-            <h3 className="text-xl font-bold text-slate-900 dark:text-card-fg">
-              Настройки вентилятора
-            </h3>
-            <p className="text-sm text-slate-600 dark:text-muted mt-1">
-              {device.name}
-            </p>
+    <Sheet
+      title={title}
+      subtitle={subtitle}
+      icon={<Fan className="spin-slow" />}
+      iconColor="#30B0C7"
+      onClose={onClose}
+      footer={<SheetActions onCancel={onClose} onConfirm={handleApply} loading={isLoading} />}
+    >
+      {fanSpeedCap && fanSpeedModes.length > 0 && (
+        <div className="fan-layout">
+          {levels.length > 0 && (
+            <div className="vpill-wrap">
+              <div className="vpill fan-levels" role="radiogroup" aria-label="Скорость">
+                {levels.map((mode, index) => (
+                  <button
+                    key={mode.value}
+                    type="button"
+                    role="radio"
+                    aria-checked={fanSpeed === mode.value}
+                    aria-label={mode.name || mode.value}
+                    title={mode.name || mode.value}
+                    className={`fan-level ${isAuto || index <= selectedLevel ? 'is-filled' : ''}`}
+                    onClick={() => setFanSpeed(mode.value)}
+                  />
+                ))}
+              </div>
+              <span className="vpill-caption">{selectedName}</span>
+            </div>
+          )}
+          <div className="fan-speeds">
+            <SheetLabel>Скорость вращения</SheetLabel>
+            {listModes.map(mode => {
+              const Icon = FAN_SPEED_ICONS[mode.value] ?? Settings;
+              const isSelected = fanSpeed === mode.value;
+              return (
+                <button
+                  key={mode.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={isSelected}
+                  className={`setting-row fan-speed ${isSelected ? 'is-selected' : ''}`}
+                  onClick={() => setFanSpeed(mode.value)}
+                >
+                  <Icon className="setting-row-icon" />
+                  <span className="setting-row-title">{mode.name || mode.value}</span>
+                  {isSelected && <Check className="fan-speed-check" />}
+                </button>
+              );
+            })}
           </div>
-          <button
-            onClick={onClose}
-            className="text-slate-600 dark:text-muted hover:text-slate-900 dark:hover:text-card-fg transition-colors"
-          >
-            <X className="w-5 h-5" />
-          </button>
         </div>
+      )}
 
-        {/* Settings */}
-        <div className="space-y-6 mb-6">
-          {/* Fan Speed */}
-          {fanSpeedCap && fanSpeedModes.length > 0 && (
-            <div>
-              <label className="block text-sm font-medium text-slate-700 dark:text-card-fg mb-3">
-                Скорость вращения
-              </label>
-              <div className="grid grid-cols-3 gap-2">
-                {fanSpeedModes.map((mode) => {
-                  const Icon = getFanSpeedIcon(mode.value);
-                  const isSelected = fanSpeed === mode.value;
-                  return (
-                    <ModeIconButton
-                      key={mode.value}
-                      value={mode.value}
-                      label={mode.name || mode.value}
-                      icon={Icon}
-                      isSelected={isSelected}
-                      onClick={() => setFanSpeed(mode.value)}
-                    />
-                  );
-                })}
-              </div>
-            </div>
-          )}
+      {oscillationCapability && (
+        <ToggleSwitch
+          checked={oscillation}
+          onChange={setOscillation}
+          label={<><Rotate3d className="setting-row-icon" />Вращение вентилятора</>}
+          description={oscillation ? 'Корпус поворачивается' : 'Выключено'}
+        />
+      )}
+    </Sheet>
+  );
+};
 
-          {/* Oscillation Toggle */}
-          {oscillationCapability && (
-            <div>
-              <label className="block text-sm font-medium text-slate-700 dark:text-card-fg mb-3">
-                Вращение вентилятора
-              </label>
-              <div className="flex gap-2">
-                <button
-                  onClick={() => setOscillation(false)}
-                  className={`
-                    flex-1 flex items-center justify-center gap-2 px-4 py-3 rounded-lg border-2 transition-all duration-200
-                    ${!oscillation 
-                      ? 'border-[#176f91] dark:border-control-accent bg-[#176f91]/10 dark:bg-control-accent/20 shadow-md'
-                      : 'border-gray-200 dark:border-border bg-white dark:bg-surface hover:border-gray-300 dark:hover:border-border opacity-60 hover:opacity-80'
-                    }
-                  `}
-                  title="Отключить вращение"
-                >
-                  <Pause 
-                    className={`
-                      w-5 h-5 transition-all duration-200
-                      ${!oscillation 
-                        ? 'text-[#176f91] dark:text-control-accent'
-                        : 'text-gray-400 dark:text-muted'
-                      }
-                    `} 
-                  />
-                  <span className={`
-                    text-sm font-medium transition-all duration-200
-                    ${!oscillation 
-                      ? 'text-[#176f91] dark:text-control-accent'
-                      : 'text-gray-500 dark:text-muted'
-                    }
-                  `}>
-                    Выкл
-                  </span>
-                </button>
-                <button
-                  onClick={() => setOscillation(true)}
-                  className={`
-                    flex-1 flex items-center justify-center gap-2 px-4 py-3 rounded-lg border-2 transition-all duration-200
-                    ${oscillation 
-                      ? 'border-[#176f91] dark:border-control-accent bg-[#176f91]/10 dark:bg-control-accent/20 shadow-md'
-                      : 'border-gray-200 dark:border-border bg-white dark:bg-surface hover:border-gray-300 dark:hover:border-border opacity-60 hover:opacity-80'
-                    }
-                  `}
-                  title="Включить вращение"
-                >
-                  <Rotate3D 
-                    className={`
-                      w-5 h-5 transition-all duration-200
-                      ${oscillation 
-                        ? 'text-[#176f91] dark:text-control-accent'
-                        : 'text-gray-400 dark:text-muted'
-                      }
-                    `} 
-                  />
-                  <span className={`
-                    text-sm font-medium transition-all duration-200
-                    ${oscillation 
-                      ? 'text-[#176f91] dark:text-control-accent'
-                      : 'text-gray-500 dark:text-muted'
-                    }
-                  `}>
-                    Вкл
-                  </span>
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
+interface FanSettingsModalProps {
+  device: YandexDevice;
+  isOpen: boolean;
+  onClose: () => void;
+  onApply: (modeActions: FanAction[], turnOn?: boolean) => Promise<void>;
+}
 
-        {/* Footer Buttons */}
-        <div className="flex justify-end gap-3">
-          <button
-            onClick={handleApply}
-            disabled={isLoading}
-            className="px-4 py-2 text-sm font-medium rounded-lg transition-colors border border-[#176f91] dark:border-control-accent text-[#176f91] dark:text-control-accent hover:bg-[#176f91]/10 dark:hover:bg-control-accent/20 disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            {isLoading ? 'Применение...' : 'Применить'}
-          </button>
-          <button
-            onClick={onClose}
-            disabled={isLoading}
-            className="px-4 py-2 text-sm font-medium rounded-lg transition-colors bg-[#176f91] dark:bg-control-accent hover:bg-[#145a72] dark:hover:bg-control-accent-hover text-white dark:text-control-accent-on disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            {isLoading ? 'Применение...' : 'Закрыть'}
-          </button>
-        </div>
-      </div>
-    </div>
+export const FanSettingsModal: React.FC<FanSettingsModalProps> = ({ device, ...rest }) => (
+  <FanSettingsSheet
+    {...rest}
+    device={device}
+    title={device.name}
+    subtitle="Настройки вентилятора"
+    preferencesKey={`dashboard:modal-preferences:fan:${device.id}`}
+  />
+);
+
+interface GroupFanSettingsModalProps {
+  group: YandexGroup;
+  devices: YandexDevice[];
+  isOpen: boolean;
+  onClose: () => void;
+  onApply: (modeActions: FanAction[], turnOn?: boolean) => Promise<void>;
+}
+
+export const GroupFanSettingsModal: React.FC<GroupFanSettingsModalProps> = ({ group, devices, ...rest }) => {
+  const groupDevices = devices.filter(d => group.devices.includes(d.id));
+  return (
+    <FanSettingsSheet
+      {...rest}
+      device={groupDevices[0] ?? null}
+      title={group.name}
+      subtitle={`Вентиляторы · группа из ${pluralize(groupDevices.length, ['устройства', 'устройств', 'устройств'])}`}
+      preferencesKey={`dashboard:modal-preferences:group-fan:${group.id}`}
+    />
   );
 };

@@ -2,9 +2,9 @@ import React from 'react';
 import { YandexRoom, YandexDevice, YandexGroup } from '../types/index';
 import { GroupCard } from './cards/GroupCard';
 import { DeviceCardAdapter } from './cards/DeviceCardAdapter';
+import { DeviceGrid } from './cards/DeviceGrid';
 import { useDashboardContext } from '../contexts/DashboardContext';
 import { UseDashboardStateReturn } from '../hooks/useDashboardState';
-import { isLightGroup } from '../constants';
 
 interface DashboardRoomViewProps {
     state: UseDashboardStateReturn;
@@ -40,13 +40,12 @@ export const DashboardRoomView: React.FC<DashboardRoomViewProps> = ({
 
     return (
         <>
-            {standaloneDevices.length > 0 && (
-                <div className="device-grid" style={{ marginBottom: 16 }}>
-                    {standaloneDevices.map(dev => (
-                            <DeviceCardAdapter key={dev.id} device={dev} onToggle={ctx.onToggleDevice} isFavorite={ctx.favoriteDeviceIds.includes(dev.id)} onToggleFavorite={ctx.onToggleDeviceFavorite} onOpenSettings={state.handleOpenDeviceSettings} onOpenCameraStream={state.openCameraStream} sensorDisplayConfig={state.sensorDisplayConfig} />
-                        ))}
-                </div>
-            )}
+            <DeviceGrid
+                devices={standaloneDevices}
+                renderDevice={dev => (
+                    <DeviceCardAdapter key={dev.id} device={dev} onToggle={ctx.onToggleDevice} isFavorite={ctx.favoriteDeviceIds.includes(dev.id)} onToggleFavorite={ctx.onToggleDeviceFavorite} onOpenSettings={state.handleOpenDeviceSettings} onOpenCameraStream={state.openCameraStream} sensorDisplayConfig={state.sensorDisplayConfig} />
+                )}
+            />
 
             {roomGroups.map(group => (
                 <GroupCard
@@ -61,12 +60,8 @@ export const DashboardRoomView: React.FC<DashboardRoomViewProps> = ({
                     onToggleFavorite={ctx.onToggleGroupFavorite}
                     onOpenSettings={state.handleOpenDeviceSettings}
                     onOpenCameraStream={state.openCameraStream}
-                    onOpenGroupSettings={(g) => {
-                        const gDevices = devicesForHome.filter(d => g.devices.includes(d.id));
-                        if (isLightGroup(gDevices)) state.openGroupLightSettings(g);
-                        else if (gDevices.length > 0 && gDevices.every(d => d.type === 'devices.types.thermostat.ac' || d.type === 'devices.types.thermostat')) state.openGroupThermostatSettings(g);
-                        else if (gDevices.length > 0 && gDevices.every(d => d.type === 'devices.types.ventilation.fan')) state.openGroupFanSettings(g);
-                    }}
+                    sensorDisplayConfig={state.sensorDisplayConfig}
+                    onOpenGroupSettings={g => state.openGroupSettings(g, devicesForHome)}
                 />
             ))}
         </>

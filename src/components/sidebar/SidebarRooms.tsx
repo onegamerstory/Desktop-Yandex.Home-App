@@ -1,6 +1,8 @@
-import React, { useMemo } from 'react';
-import { ChevronDown, SquareSquare } from 'lucide-react';
+import React from 'react';
+import { DoorClosed } from 'lucide-react';
 import { useDashboardContext } from '../../contexts/DashboardContext';
+import { useHomeData } from '../../hooks/useHomeData';
+import { SidebarSection, SidebarIcon, SIDEBAR_COLORS } from './SidebarSection';
 
 interface SidebarRoomsProps {
     collapsed: boolean;
@@ -10,10 +12,7 @@ interface SidebarRoomsProps {
 export const SidebarRooms: React.FC<SidebarRoomsProps> = ({ collapsed, onToggle }) => {
     const ctx = useDashboardContext();
 
-    const roomsForHome = useMemo(() => {
-        if (!ctx.activeHouseholdId) return ctx.data.rooms;
-        return ctx.data.rooms.filter(room => room.household_id === ctx.activeHouseholdId);
-    }, [ctx.data.rooms, ctx.activeHouseholdId]);
+    const { roomsForHome } = useHomeData();
 
     if (roomsForHome.length === 0) return null;
 
@@ -22,22 +21,19 @@ export const SidebarRooms: React.FC<SidebarRoomsProps> = ({ collapsed, onToggle 
     };
 
     return (
-        <>
-            <div className="sidebar-section-title" onClick={onToggle} style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4 }}>
-                <ChevronDown className="w-3 h-3" style={{ transform: collapsed ? 'rotate(-90deg)' : 'none', transition: 'transform 150ms ease' }} />
-                Комнаты
-            </div>
-            {!collapsed && roomsForHome.map(room => (
+        <SidebarSection title="Комнаты" collapsed={collapsed} onToggle={onToggle}>
+            {roomsForHome.map(room => (
                 <button
                     key={room.id}
-                    className={`sidebar-item ${ctx.activeSidebarView === 'room' && ctx.activeRoomId === room.id ? 'active' : ''}`}
+                    type="button"
+                    className={`sidebar-item sidebar-item-main ${ctx.activeSidebarView === 'room' && ctx.activeRoomId === room.id ? 'active' : ''}`}
                     onClick={() => ctx.onSelectRoom(room.id)}
                 >
-                    <span className="sidebar-item-icon"><SquareSquare /></span>
-                    {room.name}
+                    <SidebarIcon color={SIDEBAR_COLORS.room}><DoorClosed /></SidebarIcon>
+                    <span className="sidebar-item-label">{room.name}</span>
                     <span className="sidebar-item-badge">{roomDeviceCount(room.id)}</span>
                 </button>
             ))}
-        </>
+        </SidebarSection>
     );
 };

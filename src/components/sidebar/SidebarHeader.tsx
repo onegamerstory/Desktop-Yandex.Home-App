@@ -1,25 +1,15 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { ChevronDown } from 'lucide-react';
+import { Check, ChevronsUpDown, Home } from 'lucide-react';
+import { pluralize } from '../../utils/dataUtils';
+import { useHomeData } from '../../hooks/useHomeData';
 import { useDashboardContext } from '../../contexts/DashboardContext';
-
-const DEFAULT_HOME_NAME = 'Мой Дом';
 
 export const SidebarHeader: React.FC = () => {
     const ctx = useDashboardContext();
     const [houseDropdownOpen, setHouseDropdownOpen] = useState(false);
     const dropdownRef = useRef<HTMLDivElement>(null);
 
-    const currentHousehold = React.useMemo(() => {
-        if (!ctx.households || ctx.households.length === 0) return null;
-        if (ctx.activeHouseholdId) {
-            const found = ctx.households.find(h => h.id === ctx.activeHouseholdId);
-            if (found) return found;
-        }
-        return ctx.households[0];
-    }, [ctx.households, ctx.activeHouseholdId]);
-
-    const homeName = currentHousehold?.name || DEFAULT_HOME_NAME;
-    const hasMultipleHomes = (ctx.households?.length || 0) > 1;
+    const { homeName, hasMultipleHomes, roomsForHome } = useHomeData();
 
     useEffect(() => {
         const handleClickOutside = (e: MouseEvent) => {
@@ -31,33 +21,48 @@ export const SidebarHeader: React.FC = () => {
         return () => document.removeEventListener('mousedown', handleClickOutside);
     }, []);
 
+    const deviceCount = roomsForHome.reduce((sum, room) => sum + room.devices.length, 0);
+    const subtitle = [
+        hasMultipleHomes ? pluralize(ctx.households.length, ['дом', 'дома', 'домов']) : null,
+        pluralize(deviceCount, ['устройство', 'устройства', 'устройств']),
+    ].filter(Boolean).join(' · ');
+
     return (
-        <div className="sidebar-header">
-            <div className="house-selector" onClick={() => hasMultipleHomes && setHouseDropdownOpen(!houseDropdownOpen)} ref={dropdownRef}>
-                <div className="house-selector-name">{homeName}</div>
-                {hasMultipleHomes && (
-                    <ChevronDown className="w-3.5 h-3.5 text-muted" style={{ transform: houseDropdownOpen ? 'rotate(180deg)' : 'none', transition: 'transform 150ms ease' }} />
-                )}
-                {houseDropdownOpen && (
-                    <div className="house-selector-dropdown">
-                        {ctx.households.map(h => (
-                            <div
-                                key={h.id}
-                                className={`house-option ${h.id === ctx.activeHouseholdId ? 'active' : ''}`}
-                                onClick={(e) => {
-                                    e.stopPropagation();
-                                    if (h.id !== ctx.activeHouseholdId) {
-                                        ctx.onSwitchHousehold(h.id);
-                                    }
-                                    setHouseDropdownOpen(false);
-                                }}
-                            >
-                                {h.name}
-                            </div>
-                        ))}
-                    </div>
-                )}
-            </div>
+        <div className="sidebar-header" ref={dropdownRef}>
+            <button
+                type="button"
+                className="house-selector"
+                onClick={() => hasMultipleHomes && setHouseDropdownOpen(!houseDropdownOpen)}
+                aria-haspopup={hasMultipleHomes ? 'listbox' : undefined}
+                aria-expanded={hasMultipleHomes ? houseDropdownOpen : undefined}
+            >
+                <span className="house-avatar"><Home /></span>
+                <span className="house-selector-text">
+                    <span className="house-selector-name">{homeName}</span>
+                    <span className="house-selector-sub">{subtitle}</span>
+                </span>
+                {hasMultipleHomes && <ChevronsUpDown className="house-selector-chevron" />}
+            </button>
+            {houseDropdownOpen && (
+                <div className="house-selector-dropdown" role="listbox">
+                    {ctx.households.map(h => (
+                        <button
+                            key={h.id}
+                            type="button"
+                            role="option"
+                            aria-selected={h.id === ctx.activeHouseholdId}
+                            className={`house-option ${h.id === ctx.activeHouseholdId ? 'active' : ''}`}
+                            onClick={() => {
+                                if (h.id !== ctx.activeHouseholdId) ctx.onSwitchHousehold(h.id);
+                                setHouseDropdownOpen(false);
+                            }}
+                        >
+                            {h.name}
+                            {h.id === ctx.activeHouseholdId && <Check />}
+                        </button>
+                    ))}
+                </div>
+            )}
         </div>
     );
 };

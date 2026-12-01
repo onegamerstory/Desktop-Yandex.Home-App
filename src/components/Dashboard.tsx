@@ -1,5 +1,4 @@
 import React, { useMemo, useCallback, useEffect, useRef, useState } from 'react';
-import { YandexScenario } from '../types/index';
 import { Sidebar } from './Sidebar';
 import { DashboardHomeView } from './DashboardHomeView';
 import { DashboardRoomView } from './DashboardRoomView';
@@ -13,17 +12,18 @@ import { GroupFanSettingsModal } from './modals/GroupFanSettingsModal';
 import { CameraStreamModal } from './modals/CameraStreamModal';
 import { SensorSettingsModal } from './modals/SensorSettingsModal';
 import { SettingsModal } from './modals/SettingsModal';
-import { Pencil, Power, Sun, Moon, RefreshCw, Settings, LogOut, X, Image as ImageIcon } from 'lucide-react';
+import { Pencil, Power, Sun, Moon, RefreshCw, Settings, LogOut, Image as ImageIcon } from 'lucide-react';
+import { Sheet, SheetActions } from './ui/Sheet';
 import { useTheme } from '../contexts/ThemeContext';
 import { useDashboardContext } from '../contexts/DashboardContext';
 import { useDashboardState } from '../hooks/useDashboardState';
-import { isLightDevice, isLightGroup, isCameraDevice, isSensorDevice } from '../constants';
+import { useHomeData } from '../hooks/useHomeData';
+import { isSensorDevice } from '../constants';
 import packageJson from '../../package.json';
-import { BackgroundSettingsModal, DEFAULT_BACKGROUND_SETTINGS } from './modals/BackgroundSettingsModal';
+import { BackgroundSettingsModal, DEFAULT_BACKGROUND_SETTINGS, backgroundImageStyle } from './modals/BackgroundSettingsModal';
 import type { BackgroundSettings } from './modals/BackgroundSettingsModal';
 import { getDeviceShortcuts } from '../utils/deviceShortcuts';
 
-const DEFAULT_HOME_NAME = 'Мой Дом';
 
 interface DashboardProps {
     hasUpdateAvailable: boolean;
@@ -63,9 +63,6 @@ export const Dashboard: React.FC<DashboardProps> = ({ hasUpdateAvailable }) => {
         ctx.onSetDeviceMode,
         ctx.onSetLightSettings,
         { devices: ctx.data.devices },
-        isCameraDevice,
-        isLightDevice,
-        isLightGroup,
     );
 
     useEffect(() => {
@@ -119,21 +116,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ hasUpdateAvailable }) => {
     }, []);
 
     // ---- Computed values ----
-    const currentHousehold = useMemo(() => {
-        if (!ctx.households || ctx.households.length === 0) return null;
-        if (ctx.activeHouseholdId) {
-            const found = ctx.households.find(h => h.id === ctx.activeHouseholdId);
-            if (found) return found;
-        }
-        return ctx.households[0];
-    }, [ctx.households, ctx.activeHouseholdId]);
-
-    const homeName = currentHousehold?.name || DEFAULT_HOME_NAME;
-    const hasMultipleHomes = (ctx.households?.length || 0) > 1;
-    const roomsForHome = useMemo(() => {
-        if (!currentHousehold) return ctx.data.rooms;
-        return ctx.data.rooms.filter(room => room.household_id === currentHousehold.id);
-    }, [ctx.data.rooms, currentHousehold]);
+    const { homeName, roomsForHome, groupsForHome, devicesForHome, activeScenarios, isScenarioInCurrentHome } = useHomeData();
 
     const backgroundTarget = useMemo(() => {
         const householdKey = ctx.activeHouseholdId || 'default';
@@ -203,70 +186,6 @@ export const Dashboard: React.FC<DashboardProps> = ({ hasUpdateAvailable }) => {
         localStorage.setItem(key, JSON.stringify(settings));
         if (backgroundTarget?.key === key) setBackgroundSettings(settings);
     };
-
-    const groupsForHome = useMemo(() => {
-        if (!currentHousehold) return ctx.data.groups;
-        return ctx.data.groups.filter(group => group.household_id === currentHousehold.id);
-    }, [ctx.data.groups, currentHousehold]);
-
-    const roomIdsForHome = useMemo(() => new Set(roomsForHome.map(r => r.id)), [roomsForHome]);
-
-    const devicesForHome = useMemo(() => {
-        if (!currentHousehold) return ctx.data.devices;
-        return ctx.data.devices.filter(device => {
-            const anyDevice = device as any;
-            const deviceHouseholdId: string | undefined = anyDevice.household_id;
-            if (deviceHouseholdId) return deviceHouseholdId === currentHousehold.id;
-            if (device.room && roomIdsForHome.has(device.room)) return true;
-            return false;
-        });
-    }, [ctx.data.devices, currentHousehold, roomIdsForHome]);
-
-    const deviceHouseholdMap = useMemo(() => {
-        const map = new Map<string, string>();
-        ctx.data.devices.forEach(device => {
-            const anyDevice = device as any;
-            let householdId: string | undefined =
-                typeof anyDevice.household_id === 'string' ? anyDevice.household_id : undefined;
-            if (!householdId && device.room) {
-                const room = ctx.data.rooms.find(r => r.id === device.room);
-                if (room) householdId = room.household_id;
-            }
-            if (householdId) map.set(device.id, householdId);
-        });
-        ctx.data.rooms.forEach(room => {
-            room.devices.forEach(deviceId => {
-                if (!map.has(deviceId)) map.set(deviceId, room.household_id);
-            });
-        });
-        return map;
-    }, [ctx.data.devices, ctx.data.rooms]);
-
-    const isScenarioInCurrentHome = useCallback(
-        (scenario: YandexScenario) => {
-            if (!ctx.households || ctx.households.length <= 1) return true;
-            if (!currentHousehold) return false;
-            const steps = scenario.steps || [];
-            const items: Array<{ id: string }> = [];
-            for (const step of steps) {
-                if (!step?.parameters?.items) continue;
-                for (const it of step.parameters.items) items.push(it);
-            }
-            if (items.length === 0) return true;
-            const targetHouseholdId = currentHousehold.id;
-            for (const item of items) {
-                const deviceId = typeof item.id === 'string' ? item.id : null;
-                if (!deviceId) continue;
-                if (deviceHouseholdMap.get(deviceId) === targetHouseholdId) return true;
-            }
-            return false;
-        },
-        [ctx.households, currentHousehold, deviceHouseholdMap]
-    );
-
-    const activeScenarios = ctx.data.scenarios.filter(
-        s => s.is_active && isScenarioInCurrentHome(s)
-    );
 
     const favoriteScenarios = ctx.data.scenarios.filter(
         s => ctx.favoriteScenarioIds.includes(s.id) && isScenarioInCurrentHome(s)
@@ -398,7 +317,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ hasUpdateAvailable }) => {
         <div className="window">
             <div className="body">
                 <Sidebar onOpenCameraStream={state.openCameraStream} />
-                <main className="content">
+                <main className={`content ${backgroundTarget && backgroundSettings.image ? 'has-background' : ''}`}>
                     <div className="content-header">
                         <div>
                             <div className="content-title-row">
@@ -457,6 +376,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ hasUpdateAvailable }) => {
                                     <Settings className="w-4 h-4" />
                                     {isUpdateAvailable && <span className="settings-update-dot" aria-hidden="true" />}
                                 </button>
+                                <span className="content-actions-divider" aria-hidden="true" />
                                 <button
                                     onClick={() => state.setShowConfirmModal(true)}
                                     className="header-btn"
@@ -470,15 +390,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ hasUpdateAvailable }) => {
                     {renderContent()}
                     {backgroundTarget && backgroundSettings.image && (
                         <div className="content-background" aria-hidden="true">
-                            <img
-                                src={backgroundSettings.image}
-                                alt=""
-                                style={{
-                                    objectPosition: `${backgroundSettings.positionX}% ${backgroundSettings.positionY}%`,
-                                    transform: `scale(${backgroundSettings.zoom / 100})`,
-                                    filter: `blur(${backgroundSettings.blur}px)`,
-                                }}
-                            />
+                            <img src={backgroundSettings.image} alt="" style={backgroundImageStyle(backgroundSettings)} />
                             <div style={{ backgroundColor: `rgba(0, 0, 0, ${backgroundSettings.dim / 100})` }} />
                         </div>
                     )}
@@ -487,27 +399,26 @@ export const Dashboard: React.FC<DashboardProps> = ({ hasUpdateAvailable }) => {
 
             {/* Modals */}
             {state.modal.showConfirmModal && (
-                <div className="fixed inset-0 z-[100] bg-black/50 dark:bg-black/70 flex items-center justify-center backdrop-blur-sm">
-                    <div className="bg-white dark:bg-surface border border-gray-200 dark:border-border-soft rounded-2xl p-6 w-full max-w-sm shadow-2xl animate-in fade-in zoom-in duration-300">
-                        <div className="flex items-start justify-between mb-4">
-                            <h3 className="text-xl font-bold text-slate-900 dark:text-card-fg">Подтверждение выхода</h3>
-                            <button onClick={() => state.setShowConfirmModal(false)} className="text-slate-600 dark:text-muted hover:text-slate-900 dark:hover:text-card-fg transition-colors">
-                                <X className="w-5 h-5" />
-                            </button>
-                        </div>
-                        <p className="text-slate-700 dark:text-card-fg mb-6 text-sm">
-                            Вы уверены, что хотите выйти из учетной записи? После этого действия для последующего входа потребуется токен.
-                        </p>
-                        <div className="flex justify-end gap-3">
-                            <button onClick={() => state.setShowConfirmModal(false)} className="px-4 py-2 text-sm font-medium rounded-lg transition-colors border border-red-400 dark:border-red-500 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/30">
-                                Нет
-                            </button>
-                            <button onClick={() => { ctx.onLogout(); state.setShowConfirmModal(false); }} className="px-4 py-2 text-sm font-medium rounded-lg transition-colors bg-primary hover:bg-primary-hover text-white">
-                                Да, уверен
-                            </button>
-                        </div>
-                    </div>
-                </div>
+                <Sheet
+                    role="alertdialog"
+                    width={400}
+                    title="Выйти из аккаунта?"
+                    icon={<LogOut />}
+                    iconColor="#FF453A"
+                    onClose={() => state.setShowConfirmModal(false)}
+                    footer={
+                        <SheetActions
+                            danger
+                            confirmLabel="Выйти"
+                            onCancel={() => state.setShowConfirmModal(false)}
+                            onConfirm={() => { ctx.onLogout(); state.setShowConfirmModal(false); }}
+                        />
+                    }
+                >
+                    <p className="sheet-text">
+                        После выхода для повторного входа потребуется токен.
+                    </p>
+                </Sheet>
             )}
 
             {state.modal.selectedThermostatDevice && (

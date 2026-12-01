@@ -19,6 +19,7 @@ import {
     validateStoredXToken,
 } from './yandex-x-token-auth.js';
 import { clearQuasarSessionCache } from './yandex-quasar.js';
+import { isAutostartEnabled, setAutostartEnabled, syncAutostart, wasLaunchedHidden } from './autostart.js';
 import keytar from 'keytar';
 
 // Установка __dirname и __filename для ES Modules
@@ -444,15 +445,10 @@ function createTray() {
     // На macOS: левый клик — только показать/скрыть окно, правый клик — контекстное меню
     // На других платформах: левый клик — показать/скрыть окно + контекстное меню через setContextMenu
     appTray.on('click', () => {
-        if (mainWindow && !mainWindow.isDestroyed()) {
-            if (mainWindow.isVisible()) {
-                mainWindow.hide();
-            } else {
-                mainWindow.show();
-                mainWindow.focus();
-            }
+        if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) {
+            mainWindow.hide();
         } else {
-            createWindow();
+            showMainWindow();
         }
     });
 
@@ -526,14 +522,7 @@ function buildTrayMenu() {
     return Menu.buildFromTemplate([
         { 
             label: 'Открыть приложение', 
-            click: () => {
-                if (mainWindow && !mainWindow.isDestroyed()) {
-                    mainWindow.show();
-                    mainWindow.focus();
-                } else {
-                    createWindow();
-                }
-            }
+            click: showMainWindow
         },
         ...(favoriteMenuItems.length > 0 ? [{ type: 'separator' }] : []), 
         ...favoriteMenuItems,
@@ -556,9 +545,22 @@ function updateTrayMenu() {
 }
 
 
-function createWindow () {
+/** Shows the main window (creates it if it was closed). */
+function showMainWindow() {
+    if (!mainWindow || mainWindow.isDestroyed()) {
+        createWindow();
+        return;
+    }
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+}
+
+function createWindow ({ hidden = false } = {}) {
     mainWindow = new BrowserWindow({
         ...loadWindowSize(),
+        // Started by autostart: load the app (tray, shortcuts) but keep the window in the tray.
+        show: !hidden,
         webPreferences: {
             nodeIntegration: false, 
             contextIsolation: true,
@@ -643,19 +645,8 @@ if (!gotTheLock) {
 } else {
     if (!isDev) {
         // Обработчик для случая, когда пользователь пытается запустить второй экземпляр
-        app.on('second-instance', () => {
-            // Если окно существует и не уничтожено, показываем и фокусируем его
-            if (mainWindow && !mainWindow.isDestroyed()) {
-                if (mainWindow.isMinimized()) {
-                    mainWindow.restore();
-                }
-                mainWindow.show();
-                mainWindow.focus();
-            } else {
-                // Если окна нет (например, оно было закрыто), создаем новое
-                createWindow();
-            }
-        });
+        // Повторный запуск (в т.ч. по ярлыку) показывает уже запущенное окно
+        app.on('second-instance', showMainWindow);
     }
 
     // Когда Electron готов
@@ -666,7 +657,8 @@ if (!gotTheLock) {
 
         Menu.setApplicationMenu(null);
 
-        createWindow();
+        syncAutostart(); // Восстанавливаем автозапуск после переустановки/обновления
+        createWindow({ hidden: wasLaunchedHidden() });
         createTray(); // Создаем Tray
 
         ipcMain.handle('updates:download-latest', async (event, expectedVersion, requestId) => {
@@ -938,18 +930,9 @@ if (!gotTheLock) {
         });
         
         // --- Auto-launch handlers ---
-        ipcMain.handle('autostart:isEnabled', async () => {
-            const loginItemSettings = app.getLoginItemSettings();
-            return loginItemSettings.openAtLogin;
-        });
+        ipcMain.handle('autostart:isEnabled', async () => isAutostartEnabled());
 
-        ipcMain.handle('autostart:setEnabled', async (event, enabled) => {
-            app.setLoginItemSettings({
-                openAtLogin: enabled,
-                openAsHidden: false, // Можно изменить на true, если нужно запускать скрыто
-            });
-            return enabled;
-        });
+        ipcMain.handle('autostart:setEnabled', async (_event, enabled) => setAutostartEnabled(enabled === true));
 
         ipcMain.handle('notification:camera-stream-error', async (_event, { deviceId, deviceName, message }) => {
             if (!Notification.isSupported()) {
@@ -971,12 +954,7 @@ if (!gotTheLock) {
                 }
             });
 
-            notification.on('click', () => {
-                if (mainWindow && !mainWindow.isDestroyed()) {
-                    mainWindow.show();
-                    mainWindow.focus();
-                }
-            });
+            notification.on('click', showMainWindow);
 
             notification.show();
             return true;
@@ -1010,11 +988,8 @@ if (!gotTheLock) {
         saveWindowSize(mainWindow);
     });
 
-    app.on('activate', () => {
-        if (BrowserWindow.getAllWindows().length === 0) {
-            createWindow();
-        }
-    });
+    // macOS: клик по иконке в Dock показывает окно, в том числе скрытое при автозапуске
+    app.on('activate', showMainWindow);
 
     app.on('will-quit', () => {
         clearGlobalShortcuts();
