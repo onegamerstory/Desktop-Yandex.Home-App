@@ -7,9 +7,11 @@ import { compareVersions } from '../../utils/dataUtils';
 import { formatKeyboardShortcut, getDeviceShortcuts, saveDeviceShortcuts } from '../../utils/deviceShortcuts';
 import { useTheme } from '../../contexts/ThemeContext';
 import { COLOR_SCHEMES, COLOR_SCHEME_IDS } from '../../constants/colorSchemes';
+import { getOnOffCapability } from '../../constants/deviceTypes';
 import type { DeviceShortcut, ShortcutTargetType } from '../../utils/deviceShortcuts';
 import type { YandexDevice, YandexScenario } from '../../types';
 import { UpdateDownloadAction } from './UpdateDownloadAction';
+import { fetchLatestRelease, GitHubRelease } from '../../services/githubReleases';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -18,12 +20,6 @@ interface SettingsModalProps {
   devices: YandexDevice[];
   scenarios: YandexScenario[];
   onUpdateAvailabilityChange: (available: boolean) => void;
-}
-
-interface GitHubRelease {
-  tag_name: string;
-  published_at: string;
-  body?: string;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -46,32 +42,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [schemeFilter, setSchemeFilter] = useState<'all' | 'dark' | 'light'>('all');
   const { theme, setTheme } = useTheme();
 
-  const availableDevices = devices.filter(device =>
-    device.capabilities.some(capability => capability.type === 'devices.capabilities.on_off')
-  );
+  const availableDevices = devices.filter(device => getOnOffCapability(device));
   const availableScenarios = scenarios.filter(scenario => scenario.is_active);
 
-  const checkForUpdates = async () => {
+  /** `force` (the "Проверить" button) bypasses the 15-minute release cache. */
+  const checkForUpdates = async (force = false) => {
     setIsLoading(true);
     setError(null);
     try {
-      const response = await fetch(
-        'https://api.github.com/repos/onegamerstory/Desktop-Yandex.Home-App/releases/latest'
-      );
-      if (!response.ok) {
-        throw new Error('Не удалось получить информацию о последней версии');
-      }
-      const data: GitHubRelease = await response.json();
+      const data = await fetchLatestRelease({ force });
       setLatestRelease(data);
       onUpdateAvailabilityChange(
         typeof data.tag_name === 'string' &&
         compareVersions(data.tag_name, currentVersion) > 0
       );
-      setHasChecked(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Ошибка при проверке обновлений');
-      setHasChecked(true);
     } finally {
+      setHasChecked(true);
       setIsLoading(false);
     }
   };
@@ -265,8 +253,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           )}
 
-          {!isLoading && !latestVersion && !error && (
-            <button type="button" onClick={checkForUpdates} className="btn">
+          {!isLoading && !latestVersion && (
+            <button type="button" onClick={() => checkForUpdates(true)} className="btn">
               <RefreshCw />
               Проверить обновление
             </button>

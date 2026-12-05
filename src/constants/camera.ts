@@ -1,5 +1,5 @@
 import { YandexDevice } from '../types/index';
-import { isCameraDevice } from './deviceTypes';
+import { getOnOffCapability, isCameraDevice } from './deviceTypes';
 import { getCapabilityInstance } from './parsing';
 
 const PRIVACY_INSTANCE_KEYS = new Set(['camera_sw_mute']);
@@ -16,7 +16,7 @@ export const getCameraPrivacyControl = (device: YandexDevice): CameraPrivacyCont
 
     const toggleCapability = getCameraPrivacyCapability(device);
 
-    const hasOnOff = device.capabilities.some((cap) => cap.type === 'devices.capabilities.on_off');
+    const hasOnOff = Boolean(getOnOffCapability(device));
 
     if (!toggleCapability && !hasOnOff) {
         return { hasOnOff: false, toggleInstance: 'privacy' };
@@ -59,7 +59,7 @@ export const isCameraPrivacyModeEnabled = (device: YandexDevice): boolean => {
         return true;
     }
 
-    const onOffCapability = device.capabilities.find((cap) => cap.type === 'devices.capabilities.on_off');
+    const onOffCapability = getOnOffCapability(device);
     if (onOffCapability?.state && onOffCapability.state.value === false) {
         return true;
     }

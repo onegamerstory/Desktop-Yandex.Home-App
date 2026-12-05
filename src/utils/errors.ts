@@ -18,3 +18,7 @@ export function cleanErrorMessage(error: unknown): string {
 
     return message;
 }
+
+/** The token was rejected (HTTP 401/403): the session has to be re-authorised. */
+export const isAuthError = (error: unknown): boolean =>
+    error instanceof Error && (error.message.includes('401') || error.message.includes('403'));

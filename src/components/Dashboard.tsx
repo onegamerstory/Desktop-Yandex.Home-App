@@ -18,7 +18,7 @@ import { useTheme } from '../contexts/ThemeContext';
 import { useDashboardContext } from '../contexts/DashboardContext';
 import { useDashboardState } from '../hooks/useDashboardState';
 import { useHomeData } from '../hooks/useHomeData';
-import { isSensorDevice } from '../constants';
+import { getOnOffCapability, isPoweredOn, isSensorDevice } from '../constants';
 import packageJson from '../../package.json';
 import { BackgroundSettingsModal, DEFAULT_BACKGROUND_SETTINGS, backgroundImageStyle } from './modals/BackgroundSettingsModal';
 import type { BackgroundSettings } from './modals/BackgroundSettingsModal';
@@ -84,9 +84,8 @@ export const Dashboard: React.FC<DashboardProps> = ({ hasUpdateAvailable }) => {
         }
 
         const device = ctx.data.devices.find(item => item.id === shortcut.targetId);
-        const onOff = device?.capabilities.find(capability => capability.type === 'devices.capabilities.on_off');
-        if (device && onOff) {
-            void ctx.onToggleDevice(device.id, onOff.state?.value === true).catch(error => {
+        if (device && getOnOffCapability(device)) {
+            void ctx.onToggleDevice(device.id, isPoweredOn(device)).catch(error => {
                 console.error('Не удалось переключить устройство по горячей клавише', error);
             });
         }
@@ -222,21 +221,13 @@ export const Dashboard: React.FC<DashboardProps> = ({ hasUpdateAvailable }) => {
     const contentSubtitle = useMemo(() => {
         if (ctx.activeSidebarView === 'room' && ctx.activeRoomId) {
             const roomDevices = devicesForHome.filter(d => d.room === ctx.activeRoomId);
-            const onCount = roomDevices.filter(d => {
-                const onOff = d.capabilities.find(c => c.type === 'devices.capabilities.on_off');
-                return onOff?.state?.value === true;
-            }).length;
-            return `${roomDevices.length} устройств, ${onCount} включено`;
+            return `${roomDevices.length} устройств, ${roomDevices.filter(isPoweredOn).length} включено`;
         }
         if (ctx.activeSidebarView === 'group' && ctx.activeGroupId) {
             const group = groupsForHome.find(g => g.id === ctx.activeGroupId);
             if (group) {
                 const groupDevices = devicesForHome.filter(d => group.devices.includes(d.id));
-                const onCount = groupDevices.filter(d => {
-                    const onOff = d.capabilities.find(c => c.type === 'devices.capabilities.on_off');
-                    return onOff?.state?.value === true;
-                }).length;
-                return `${groupDevices.length} устройств, ${onCount} включено`;
+                return `${groupDevices.length} устройств, ${groupDevices.filter(isPoweredOn).length} включено`;
             }
         }
         return `${devicesForHome.length} устройств в доме`;

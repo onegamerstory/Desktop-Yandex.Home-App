@@ -17,28 +17,23 @@ export const fetchUserInfo = async (
             return userInfo;
         }
 
-        const fetchedDevices: YandexDevice[] = [];
-
-        for (const deviceId of missingDeviceIds) {
+        // Devices listed in rooms but missing from /user/info are fetched in parallel
+        const results = await Promise.all(missingDeviceIds.map(async (deviceId): Promise<YandexDevice | null> => {
             try {
                 const device = await yandexApi.fetchDevice(token, deviceId) as YandexDevice;
-
                 const room = userInfo.rooms.find(r => r.devices.includes(deviceId));
                 if (room) {
-                    if (!device.room) {
-                        device.room = room.id;
-                    }
+                    device.room ||= room.id;
                     const anyDevice = device as any;
-                    if (!anyDevice.household_id) {
-                        anyDevice.household_id = room.household_id;
-                    }
+                    anyDevice.household_id ||= room.household_id;
                 }
-
-                fetchedDevices.push(device);
+                return device;
             } catch (error) {
                 console.warn(`Не удалось загрузить устройство ${deviceId}:`, error);
+                return null;
             }
-        }
+        }));
+        const fetchedDevices = results.filter((device): device is YandexDevice => device !== null);
 
         return {
             ...userInfo,
@@ -50,75 +45,33 @@ export const fetchUserInfo = async (
     }
 };
 
-export const toggleDevice = async (token: string, deviceId: string, newState: boolean): Promise<void> => {
+/** Calls the main process; logs failures with context and rethrows them. */
+const callIpc = async <T,>(errorLabel: string, call: () => Promise<T>): Promise<T> => {
     try {
-        await yandexApi.toggleDevice(token, deviceId, newState);
-        console.log('Устройство переключено успешно.');
+        return await call();
     } catch (error) {
-        console.error('Ошибка при переключении устройства через IPC:', error);
+        console.error(`${errorLabel}:`, error);
         throw error;
     }
 };
 
-export const executeScenario = async (token: string, scenarioId: string): Promise<void> => {
-    try {
-        await yandexApi.executeScenario(token, scenarioId);
-        console.log('Сценарий запущен успешно.');
-    } catch (error) {
-        console.error('Ошибка при запуске сценария через IPC:', error);
-        throw error;
-    }
-};
+export const toggleDevice = (token: string, deviceId: string, newState: boolean): Promise<void> =>
+    callIpc('Ошибка при переключении устройства через IPC', () => yandexApi.toggleDevice(token, deviceId, newState));
 
-export const setDeviceMode = async (token: string, deviceId: string, modeActions: YandexModeAction[], turnOn: boolean = false): Promise<void> => {
-    try {
-        await yandexApi.setDeviceMode(token, deviceId, modeActions, turnOn);
-    } catch (error) {
-        console.error('Ошибка при установке режима устройства через IPC:', error);
-        throw error;
-    }
-};
+export const executeScenario = (token: string, scenarioId: string): Promise<void> =>
+    callIpc('Ошибка при запуске сценария через IPC', () => yandexApi.executeScenario(token, scenarioId));
 
-export const toggleGroup = async (token: string, groupId: string, deviceIds: string[], newState: boolean): Promise<void> => {
-    try {
-        await yandexApi.toggleGroup(token, groupId, deviceIds, newState);
-        console.log('Группа переключена успешно.');
-    } catch (error) {
-        console.error('Ошибка при переключении группы через IPC:', error);
-        throw error;
-    }
-};
+export const setDeviceMode = (token: string, deviceId: string, modeActions: YandexModeAction[], turnOn: boolean = false): Promise<void> =>
+    callIpc('Ошибка при установке режима устройства через IPC', () => yandexApi.setDeviceMode(token, deviceId, modeActions, turnOn));
 
-export const getCameraStream = async (deviceId: string): Promise<CameraStreamResult> => {
-    try {
-        return await yandexApi.getCameraStream(deviceId);
-    } catch (error) {
-        console.error('Ошибка при получении видеопотока через IPC:', error);
-        throw error;
-    }
-};
+export const toggleGroup = (token: string, groupId: string, deviceIds: string[], newState: boolean): Promise<void> =>
+    callIpc('Ошибка при переключении группы через IPC', () => yandexApi.toggleGroup(token, groupId, deviceIds, newState));
 
-export const setCameraPrivacyMode = async (
-    deviceId: string,
-    privacyEnabled: boolean,
-    toggleInstance = 'privacy',
-): Promise<void> => {
-    try {
-        await yandexApi.setCameraPrivacyMode(deviceId, privacyEnabled, toggleInstance);
-    } catch (error) {
-        console.error('Ошибка при изменении режима приватности камеры:', error);
-        throw error;
-    }
-};
+export const getCameraStream = (deviceId: string): Promise<CameraStreamResult> =>
+    callIpc('Ошибка при получении видеопотока через IPC', () => yandexApi.getCameraStream(deviceId));
 
-export const getQuasarCameraDevice = async (
-    deviceId: string,
-    options?: { retry?: boolean },
-): Promise<YandexDevice> => {
-    try {
-        return await yandexApi.getQuasarCameraDevice(deviceId, options);
-    } catch (error) {
-        console.error('Ошибка при получении камеры из Quasar:', error);
-        throw error;
-    }
-};
+export const setCameraPrivacyMode = (deviceId: string, privacyEnabled: boolean, toggleInstance = 'privacy'): Promise<void> =>
+    callIpc('Ошибка при изменении режима приватности камеры', () => yandexApi.setCameraPrivacyMode(deviceId, privacyEnabled, toggleInstance));
+
+export const getQuasarCameraDevice = (deviceId: string, options?: { retry?: boolean }): Promise<YandexDevice> =>
+    callIpc('Ошибка при получении камеры из Quasar', () => yandexApi.getQuasarCameraDevice(deviceId, options));

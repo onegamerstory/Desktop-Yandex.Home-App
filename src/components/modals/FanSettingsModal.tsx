@@ -6,6 +6,7 @@ import { pluralize } from '../../utils/dataUtils';
 import { ToggleSwitch } from '../ToggleSwitch';
 import { Sheet, SheetActions, SheetLabel } from '../ui/Sheet';
 import { FAN_SPEED_ICONS, findModeCapability, getModes, getModeValue } from './ThermostatSettingsModal';
+import { getOnOffCapability, isPoweredOn } from '../../constants/deviceTypes';
 
 type FanAction = { instance: string; value: any; type?: string };
 
@@ -80,8 +81,8 @@ export const FanSettingsSheet: React.FC<FanSettingsSheetProps> = ({
     if (modeActions.length === 0) return;
 
     // Включаем устройство только если оно выключено
-    const onOffCap = device?.capabilities.find(cap => cap.type === 'devices.capabilities.on_off');
-    const isDeviceOn = onOffCap ? (onOffCap.state as any)?.value === true : true;
+    // Devices without on_off are treated as always on
+    const isDeviceOn = device && getOnOffCapability(device) ? isPoweredOn(device) : true;
 
     isApplyingRef.current = true;
     setIsLoading(true);

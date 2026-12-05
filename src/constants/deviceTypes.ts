@@ -1,4 +1,19 @@
-import { YandexDevice } from '../types/index';
+import { YandexCapability, YandexDevice } from '../types/index';
+
+export const ON_OFF_CAPABILITY = 'devices.capabilities.on_off';
+
+/** The on_off capability of a device or group, if it can be switched. */
+export const getOnOffCapability = (entity: { capabilities: YandexCapability[] }): YandexCapability | undefined =>
+    entity.capabilities.find(c => c.type === ON_OFF_CAPABILITY);
+
+export const isPoweredOn = (entity: { capabilities: YandexCapability[] }): boolean =>
+    getOnOffCapability(entity)?.state?.value === true;
+
+/** A group is "on" only when every switchable device in it is on. */
+export const areAllPoweredOn = (devices: YandexDevice[]): boolean => {
+    const switchable = devices.filter(d => getOnOffCapability(d));
+    return switchable.length > 0 && switchable.every(isPoweredOn);
+};
 
 /**
  * Checks if a device type is a light device

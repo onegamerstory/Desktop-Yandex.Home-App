@@ -1,7 +1,9 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
+import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import { fetchUserInfo } from '../services/yandexIoT';
 import { YandexUserInfoResponse, AppState } from '../types/index';
 import { hasDeviceStateChanges, stableSortData } from '../utils/dataUtils';
+import { isAuthError } from '../utils/errors';
 
 const yandexApi = window.api;
 
@@ -9,16 +11,16 @@ interface UseYandexDataReturn {
     userData: YandexUserInfoResponse | null;
     isRefreshing: boolean;
     refreshDashboardData: (apiToken: string, silent?: boolean) => Promise<void>;
-    userDataRef: React.MutableRefObject<YandexUserInfoResponse | null>;
-    setUserData: React.Dispatch<React.SetStateAction<YandexUserInfoResponse | null>>;
+    userDataRef: MutableRefObject<YandexUserInfoResponse | null>;
+    setUserData: Dispatch<SetStateAction<YandexUserInfoResponse | null>>;
 }
 
 export function useYandexData(
     showNotification: (message: string, type?: 'error' | 'success') => void,
     token: string | null,
     appState: AppState,
-    setAppState: React.Dispatch<React.SetStateAction<AppState>>,
-    setToken: React.Dispatch<React.SetStateAction<string | null>>,
+    setAppState: Dispatch<SetStateAction<AppState>>,
+    setToken: Dispatch<SetStateAction<string | null>>,
     promptXTokenIfNeeded: (data: YandexUserInfoResponse) => Promise<void>
 ): UseYandexDataReturn {
     const [userData, setUserData] = useState<YandexUserInfoResponse | null>(null);
@@ -45,7 +47,7 @@ export function useYandexData(
                 console.log('Device states synchronized from external changes');
             }
         } catch (err: unknown) {
-            if (err instanceof Error && (err.message.includes('401') || err.message.includes('403'))) {
+            if (isAuthError(err)) {
                 await yandexApi.deleteSecureToken();
                 setToken(null);
                 setUserData(null);

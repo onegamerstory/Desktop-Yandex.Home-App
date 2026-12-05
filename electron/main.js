@@ -1,6 +1,6 @@
 // main.js
 
-import { app, BrowserWindow, ipcMain, Menu, Tray, Notification, globalShortcut, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, Tray, Notification, globalShortcut, powerMonitor, shell } from 'electron';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
@@ -167,6 +167,47 @@ const normalizeVersion = (version) => version.replace(/^v/i, '');
 const isMainWindowRequest = (event) =>
     mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents;
 
+/**
+ * Sends to the main window renderer. A no-op while it is gone: during quit / OS shutdown the
+ * renderer dies before the window, and send() would throw "Object has been destroyed".
+ */
+const sendToRenderer = (channel, ...args) => {
+    const webContents = mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null;
+    if (webContents && !webContents.isDestroyed()) webContents.send(channel, ...args);
+};
+
+/**
+ * Marks the app as quitting so the window really closes instead of hiding to the tray.
+ * Windows does not emit `before-quit` on shutdown/logoff, so without this the close handler
+ * cancels the close and the OS kills the process mid-stream.
+ */
+const prepareForQuit = () => {
+    if (isQuitting) return;
+    isQuitting = true;
+    if (windowBoundsSaveTimer) {
+        clearTimeout(windowBoundsSaveTimer);
+        windowBoundsSaveTimer = null;
+    }
+    saveWindowSize(mainWindow);
+};
+
+/** OS shutdown / logoff: release everything and quit right away. */
+const quitForSystemShutdown = () => {
+    prepareForQuit();
+    app.quit();
+};
+
+// An error thrown while the OS tears the app down must not end with a modal crash dialog.
+process.on('uncaughtException', (error) => {
+    console.error('[main] uncaughtException', error);
+    if (!isQuitting && app.isReady()) {
+        dialog.showErrorBox('Ошибка приложения', error?.stack || String(error));
+    }
+});
+process.on('unhandledRejection', (reason) => {
+    console.error('[main] unhandledRejection', reason);
+});
+
 const getLinuxPackageExtension = () => {
     if (process.env.APPIMAGE) return '.AppImage';
 
@@ -258,7 +299,11 @@ const downloadLatestUpdate = async (expectedVersion, reportProgress) => {
         },
     });
     if (!releaseResponse.ok) {
-        throw new Error(`Не удалось получить список файлов обновления (HTTP ${releaseResponse.status}).`);
+        const isRateLimited = releaseResponse.status === 429
+            || (releaseResponse.status === 403 && releaseResponse.headers.get('x-ratelimit-remaining') === '0');
+        throw new Error(isRateLimited
+            ? 'GitHub временно ограничил число запросов с вашего IP-адреса. Повторите загрузку позже.'
+            : `Не удалось получить список файлов обновления (HTTP ${releaseResponse.status}).`);
     }
 
     const release = await releaseResponse.json();
@@ -466,56 +511,28 @@ function createTray() {
 function buildTrayMenu() {
     // --- Динамическая секция избранных элементов ---
     const favoriteMenuItems = favoritesData.map(item => {
-        const isDevice = item.type === 'device';
-        const isToggleableDevice = isDevice && item.isToggleable;
-        const isGroup = item.type === 'group';
-        const isToggleableGroup = isGroup && item.isToggleable;
-        
-        let deviceStatus = '';
-        if (isDevice) {
-            if (item.sensorValue) {
-                deviceStatus = ` ${item.sensorValue}`;
-            } else if (isToggleableDevice) {
-                deviceStatus = item.isOn
-                    ? ' 🟢'
-                    : ' 🔴';
-            }
-        } else if (isGroup) {
-            if (isToggleableGroup) {
-                deviceStatus = item.isOn
-                    ? ' 🟢'
-                    : ' 🔴';
-            }
-        }
-        const label = `${item.name}${deviceStatus}`;
-        
-        let clickAction = null;
+        const isToggleable = (item.type === 'device' || item.type === 'group') && item.isToggleable;
+        const powerStatus = item.isOn ? ' 🟢' : ' 🔴';
 
-        if (isToggleableDevice) {
-            clickAction = () => {
-                if (mainWindow && !mainWindow.isDestroyed()) {
-                    mainWindow.webContents.send('tray:execute-command', 'TOGGLE_DEVICE', item.id, item.isOn);
-                }
-            };
-        } else if (isToggleableGroup) {
-            clickAction = () => {
-                if (mainWindow && !mainWindow.isDestroyed()) {
-                    mainWindow.webContents.send('tray:execute-command', 'TOGGLE_GROUP', item.id, item.isOn);
-                }
-            };
-        } else if (item.type === 'scenario') {
-             clickAction = () => {
-                if (mainWindow && !mainWindow.isDestroyed()) {
-                    mainWindow.webContents.send('tray:execute-command', 'EXECUTE_SCENARIO', item.id);
-                }
-            };
+        let status = '';
+        if (item.type === 'device' && item.sensorValue) {
+            status = ` ${item.sensorValue}`;
+        } else if (isToggleable) {
+            status = powerStatus;
         }
-        
+
+        let command = null;
+        if (isToggleable) {
+            command = [item.type === 'device' ? 'TOGGLE_DEVICE' : 'TOGGLE_GROUP', item.id, item.isOn];
+        } else if (item.type === 'scenario') {
+            command = ['EXECUTE_SCENARIO', item.id];
+        }
+
         return {
-            label: label,
+            label: `${item.name}${status}`,
             type: 'normal',
-            enabled: !!clickAction,
-            click: clickAction,
+            enabled: Boolean(command),
+            click: command ? () => sendToRenderer('tray:execute-command', ...command) : undefined,
         };
     });
 
@@ -584,6 +601,10 @@ function createWindow ({ hidden = false } = {}) {
         saveWindowSize(mainWindow);
         if (!isQuitting) minimizeToTray(event);
     });
+
+    // Windows shutdown / restart / logoff (`before-quit` is not emitted there).
+    mainWindow.on('query-session-end', prepareForQuit);
+    mainWindow.on('session-end', quitForSystemShutdown);
     
     // Очищаем ссылку на окно при его закрытии
     mainWindow.on('closed', () => {
@@ -661,6 +682,9 @@ if (!gotTheLock) {
         createWindow({ hidden: wasLaunchedHidden() });
         createTray(); // Создаем Tray
 
+        // macOS / Linux shutdown (Windows is handled by the window's session-end events).
+        powerMonitor.on('shutdown', quitForSystemShutdown);
+
         ipcMain.handle('updates:download-latest', async (event, expectedVersion, requestId) => {
             if (!isMainWindowRequest(event)) {
                 throw new Error('Запрос на обновление должен исходить из главного окна приложения.');
@@ -671,7 +695,7 @@ if (!gotTheLock) {
             downloadedUpdate = {
                 ...await downloadLatestUpdate(expectedVersion, (progress) => {
                     if (isMainWindowRequest(event)) {
-                        event.sender.send('updates:download-progress', { requestId, ...progress });
+                        sendToRenderer('updates:download-progress', { requestId, ...progress });
                     }
                 }),
                 id: randomUUID(),
@@ -729,9 +753,7 @@ if (!gotTheLock) {
 
                 try {
                     const registered = globalShortcut.register(accelerator, () => {
-                        if (mainWindow && !mainWindow.isDestroyed()) {
-                            mainWindow.webContents.send('shortcuts:trigger', shortcut.id);
-                        }
+                        sendToRenderer('shortcuts:trigger', shortcut.id);
                     });
                     if (registered) registeredShortcuts.set(accelerator, shortcut.id);
                     else failedIds.push(shortcut.id);
@@ -746,14 +768,12 @@ if (!gotTheLock) {
 
         const makeRetryCallback = (action) => {
             return (attempt, maxAttempts) => {
-                if (mainWindow && !mainWindow.isDestroyed()) {
-                    mainWindow.webContents.send('yandex-api:retry-attempt', {
-                        action,
-                        attempt,
-                        maxAttempts,
-                        message: `Попытка повторного подключения ${attempt} из ${maxAttempts}...`,
-                    });
-                }
+                sendToRenderer('yandex-api:retry-attempt', {
+                    action,
+                    attempt,
+                    maxAttempts,
+                    message: `Попытка повторного подключения ${attempt} из ${maxAttempts}...`,
+                });
                 console.log(`${action}: повторная попытка ${attempt}/${maxAttempts}...`);
             };
         };
@@ -935,7 +955,8 @@ if (!gotTheLock) {
         ipcMain.handle('autostart:setEnabled', async (_event, enabled) => setAutostartEnabled(enabled === true));
 
         ipcMain.handle('notification:camera-stream-error', async (_event, { deviceId, deviceName, message }) => {
-            if (!Notification.isSupported()) {
+            // During quit/OS shutdown the stream dies with the network — no toast for that.
+            if (isQuitting || !Notification.isSupported()) {
                 return false;
             }
 
@@ -947,11 +968,8 @@ if (!gotTheLock) {
             });
 
             notification.on('action', () => {
-                if (mainWindow && !mainWindow.isDestroyed()) {
-                    mainWindow.show();
-                    mainWindow.focus();
-                    mainWindow.webContents.send('camera-stream:retry', { deviceId });
-                }
+                showMainWindow();
+                sendToRenderer('camera-stream:retry', { deviceId });
             });
 
             notification.on('click', showMainWindow);
@@ -979,14 +997,7 @@ if (!gotTheLock) {
         }
     });
 
-    app.on('before-quit', () => {
-        isQuitting = true;
-        if (windowBoundsSaveTimer) {
-            clearTimeout(windowBoundsSaveTimer);
-            windowBoundsSaveTimer = null;
-        }
-        saveWindowSize(mainWindow);
-    });
+    app.on('before-quit', prepareForQuit);
 
     // macOS: клик по иконке в Dock показывает окно, в том числе скрытое при автозапуске
     app.on('activate', showMainWindow);

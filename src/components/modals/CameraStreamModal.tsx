@@ -840,10 +840,16 @@ export const CameraStreamModal: React.FC<CameraStreamModalProps> = ({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
 
-  // Final safety net when Dashboard unmounts the modal entirely
-  useEffect(() => () => {
-    debugLog('camera', 'modal unmount cleanupPlayer');
-    cleanupPlayer();
+  // Final safety net when Dashboard unmounts the modal entirely, or the window unloads
+  // (app quit / OS shutdown: React never unmounts then, so WebRTC/HLS/AudioContext are released here).
+  useEffect(() => {
+    const releaseOnUnload = () => cleanupPlayer();
+    window.addEventListener('pagehide', releaseOnUnload);
+    return () => {
+      window.removeEventListener('pagehide', releaseOnUnload);
+      debugLog('camera', 'modal unmount cleanupPlayer');
+      cleanupPlayer();
+    };
   }, [cleanupPlayer]);
 
   useEffect(() => {

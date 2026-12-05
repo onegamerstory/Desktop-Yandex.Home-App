@@ -1,7 +1,9 @@
 import { useState, useEffect } from 'react';
+import type { Dispatch, SetStateAction } from 'react';
 import { compareVersions } from '../utils/dataUtils';
 import { getCheckUpdatesOnStartup } from '../utils/updateSettings';
 import packageJson from '../../package.json';
+import { fetchLatestRelease } from '../services/githubReleases';
 
 interface UpdateInfo {
     latestVersion: string;
@@ -10,26 +12,18 @@ interface UpdateInfo {
 
 interface UseUpdateNotificationReturn {
     showUpdateNotification: boolean;
-    setShowUpdateNotification: React.Dispatch<React.SetStateAction<boolean>>;
+    setShowUpdateNotification: Dispatch<SetStateAction<boolean>>;
     updateInfo: UpdateInfo | null;
 }
 
 const checkForUpdates = async (): Promise<UpdateInfo | null> => {
     try {
-        const response = await fetch(
-            'https://api.github.com/repos/onegamerstory/Desktop-Yandex.Home-App/releases/latest'
-        );
-        if (!response.ok) {
-            throw new Error('Не удалось получить информацию о последней версии');
-        }
-        const data = await response.json();
-        const latestVersion = data.tag_name || null;
-        const currentVersion = packageJson.version;
-
-        if (latestVersion && compareVersions(latestVersion, currentVersion) > 0) {
+        const release = await fetchLatestRelease();
+        const latestVersion = release.tag_name || null;
+        if (latestVersion && compareVersions(latestVersion, packageJson.version) > 0) {
             return {
                 latestVersion,
-                releaseDate: new Date(data.published_at).toLocaleDateString('ru-RU'),
+                releaseDate: new Date(release.published_at).toLocaleDateString('ru-RU'),
             };
         }
         return null;
@@ -44,15 +38,13 @@ export function useUpdateNotification(): UseUpdateNotificationReturn {
     const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
 
     useEffect(() => {
-        checkForUpdates().then(newUpdateInfo => {
+        void checkForUpdates().then(newUpdateInfo => {
             if (newUpdateInfo) {
                 setUpdateInfo(newUpdateInfo);
                 if (getCheckUpdatesOnStartup()) {
                     setShowUpdateNotification(true);
                 }
             }
-        }).catch(error => {
-            console.error('Ошибка при проверке обновлений:', error);
         });
     }, []);
 

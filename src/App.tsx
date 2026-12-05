@@ -4,10 +4,11 @@ import { Dashboard } from './components/Dashboard';
 import { UpdateNotificationModal } from './components/modals/UpdateNotificationModal';
 import { QrAuthModal } from './components/modals/QrAuthModal';
 import { fetchUserInfo } from './services/yandexIoT';
-import { AppState, YandexUserInfoResponse, YandexDevice, YandexScenario, YandexGroup, TrayMenuItem, TrayItemType, YandexHousehold } from './types/index';
-import { formatSensorValueForTray, TraySensorDisplayConfig } from './constants';
+import { AppState, YandexUserInfoResponse, TrayMenuItem, YandexHousehold } from './types/index';
+import { areAllPoweredOn, formatSensorValueForTray, getOnOffCapability, TraySensorDisplayConfig } from './constants';
+import { householdStorageKey, readStoredJson, SENSOR_DISPLAY_CONFIG_KEY } from './utils/storage';
 import { stableSortData } from './utils/dataUtils';
-import { cleanErrorMessage } from './utils/errors';
+import { cleanErrorMessage, isAuthError } from './utils/errors';
 import { NotificationToast } from './components/NotificationToast';
 import { ThemeProvider } from './contexts/ThemeContext';
 import DashboardContext from './contexts/DashboardContext';
@@ -17,6 +18,65 @@ import packageJson from '../package.json';
 import { debugLog, debugWarn, refreshDebugFlags } from './utils/debugLog';
 
 const yandexApi = window.api;
+
+const isDefined = <T,>(value: T | undefined): value is T => value !== undefined;
+
+/** Favorites for the tray menu (devices with power state or sensor value, groups, scenarios). */
+const buildTrayMenuItems = (
+    data: YandexUserInfoResponse,
+    favDevices: string[],
+    favScenarios: string[],
+    favGroups: string[],
+    householdId: string | null,
+): TrayMenuItem[] => {
+    // Same per-household config the dashboard sensor tiles use
+    const sensorDisplayConfig = readStoredJson<Record<string, TraySensorDisplayConfig>>(
+        householdStorageKey(SENSOR_DISPLAY_CONFIG_KEY, householdId),
+        {},
+    );
+    const deviceMap = new Map(data.devices.map(d => [d.id, d]));
+    const groupMap = new Map(data.groups.map(g => [g.id, g]));
+    const scenarioMap = new Map(data.scenarios.map(s => [s.id, s]));
+
+    const deviceItems = favDevices.map(id => deviceMap.get(id)).filter(isDefined).map((device): TrayMenuItem => {
+        const onOff = getOnOffCapability(device);
+        const isToggleable = Boolean(onOff);
+        // Sensors / meters (non-switchable) and thermostats / kettles show their reading
+        const deviceType = device.type.toLowerCase();
+        const isSensorOrMeter = deviceType.includes('sensor') || deviceType.includes('smart_meter');
+        const isClimateDevice = deviceType.includes('thermostat') || deviceType.includes('kettle');
+        const showsReading = (isSensorOrMeter && !isToggleable) || isClimateDevice;
+
+        return {
+            id: device.id,
+            name: device.name,
+            type: 'device',
+            isToggleable,
+            isOn: onOff?.state?.value === true,
+            sensorValue: showsReading ? formatSensorValueForTray(device, sensorDisplayConfig[device.id] ?? null) : null,
+        };
+    });
+
+    const groupItems = favGroups.map(id => groupMap.get(id)).filter(isDefined).map((group): TrayMenuItem => {
+        const isToggleable = Boolean(getOnOffCapability(group));
+        const groupDevices = group.devices.map(id => deviceMap.get(id)).filter(isDefined);
+        return {
+            id: group.id,
+            name: group.name,
+            type: 'group',
+            isToggleable,
+            isOn: isToggleable && areAllPoweredOn(groupDevices),
+        };
+    });
+
+    const scenarioItems = favScenarios.map(id => scenarioMap.get(id)).filter(isDefined).map((scenario): TrayMenuItem => ({
+        id: scenario.id,
+        name: scenario.name,
+        type: 'scenario',
+    }));
+
+    return [...deviceItems, ...groupItems, ...scenarioItems];
+};
 
 function App() {
     // --- Хуки (порядок важен для зависимостей) ---
@@ -75,7 +135,7 @@ function App() {
             debugWarn('app', 'handleLoadData failed', err);
             setErrorMsg(cleanErrorMessage(err));
             setAppState(AppState.AUTH);
-            if (err instanceof Error && (err.message.includes('401') || err.message.includes('403'))) {
+            if (isAuthError(err)) {
                 await yandexApi.deleteSecureToken();
                 setToken(null);
             }
@@ -93,17 +153,9 @@ function App() {
         await handleLoadData(newToken);
     }, [setToken, handleLoadData]);
 
+    /** Logout and "cancel retry" both drop the token and return to the auth screen. */
     const handleLogout = useCallback(async () => {
         debugLog('app', 'logout');
-        await yandexApi.deleteSecureToken();
-        setToken(null);
-        setUserData(null);
-        setErrorMsg(undefined);
-        setAppState(AppState.AUTH);
-    }, [setToken, setUserData, setErrorMsg, setAppState]);
-
-    const handleCancelRetry = useCallback(async () => {
-        debugLog('app', 'cancel retry');
         await yandexApi.deleteSecureToken();
         setToken(null);
         setUserData(null);
@@ -132,110 +184,14 @@ function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
-    // --- 2. Вспомогательная функция для подготовки данных для трея ---
-    const getTrayMenuItems = useCallback((
-        data: YandexUserInfoResponse | null,
-        favDevices: string[],
-        favScenarios: string[],
-        favGroups: string[],
-        householdId: string | null
-    ): TrayMenuItem[] => {
-        if (!data) return [];
-
-        // Load user's sensor display config from localStorage (same key pattern as useDashboardState)
-        let sensorDisplayConfig: Record<string, TraySensorDisplayConfig> = {};
-        try {
-            const storageKey = householdId
-                ? `dashboard:sensorDisplayConfig:household:${householdId}`
-                : 'dashboard:sensorDisplayConfig';
-            const stored = localStorage.getItem(storageKey);
-            if (stored) sensorDisplayConfig = JSON.parse(stored);
-        } catch { /* ignore */ }
-
-        const deviceMap = new Map(data.devices.map(d => [d.id, d]));
-        const scenarioMap = new Map(data.scenarios.map(s => [s.id, s]));
-
-        // 1. Избранные устройства
-        const favDeviceItems: TrayMenuItem[] = favDevices
-            .map(id => deviceMap.get(id))
-            .filter((d): d is YandexDevice => !!d)
-            .map(device => {
-                const onOffCapability = device.capabilities.find(c => c.type === 'devices.capabilities.on_off');
-                const isToggleable = !!onOffCapability;
-
-                // Check if this is a sensor, smart meter, air conditioner, or kettle device
-                // These devices have temperature/humidity properties to display
-                const deviceType = device.type.toLowerCase();
-                const isSensorOrMeter = deviceType.includes('sensor') || deviceType.includes('smart_meter');
-                const isClimateDevice = deviceType.includes('thermostat') || deviceType.includes('kettle');
-
-                // Calculate sensor value for devices that have temperature/humidity properties
-                let sensorValue: string | null = null;
-                if ((isSensorOrMeter && !isToggleable) || isClimateDevice) {
-                    const deviceConfig = sensorDisplayConfig[device.id] ?? null;
-                    sensorValue = formatSensorValueForTray(device, deviceConfig);
-                }
-
-                return {
-                    id: device.id,
-                    name: device.name,
-                    type: 'device' as TrayItemType,
-                    isToggleable: isToggleable,
-                    isOn: onOffCapability?.state?.value === true,
-                    sensorValue: sensorValue,
-                };
-            });
-
-        // 2. Избранные группы
-        const favGroupItems: TrayMenuItem[] = favGroups
-            .map(id => data.groups.find(g => g.id === id))
-            .filter((g): g is YandexGroup => !!g)
-            .map(group => {
-                const onOffCapability = group.capabilities.find(c => c.type === 'devices.capabilities.on_off');
-                const isToggleable = !!onOffCapability;
-
-                // Группа считается включённой, только если ВСЕ устройства с on_off capability включены
-                const devicesWithOnOff = group.devices
-                    .map(id => deviceMap.get(id))
-                    .filter((d): d is YandexDevice =>
-                        !!d && d.capabilities.some(c => c.type === 'devices.capabilities.on_off')
-                    );
-                const isGroupOn = isToggleable && devicesWithOnOff.length > 0 &&
-                    devicesWithOnOff.every(d =>
-                        d.capabilities.some(c =>
-                            c.type === 'devices.capabilities.on_off' && c.state?.value === true
-                        )
-                    );
-
-                return {
-                    id: group.id,
-                    name: group.name,
-                    type: 'group' as TrayItemType,
-                    isToggleable: isToggleable,
-                    isOn: isGroupOn,
-                };
-            });
-
-        // 3. Избранные сценарии
-        const favScenarioItems: TrayMenuItem[] = favScenarios
-            .map(id => scenarioMap.get(id))
-            .filter((s): s is YandexScenario => !!s)
-            .map(scenario => ({
-                id: scenario.id,
-                name: scenario.name,
-                type: 'scenario' as TrayItemType,
-            }));
-
-        return [...favDeviceItems, ...favGroupItems, ...favScenarioItems];
-    }, []);
-
     // --- 3. Tray-эффект (отправка избранного в трей) ---
     useEffect(() => {
         if (appState === AppState.DASHBOARD && userData) {
-            const trayItems = getTrayMenuItems(userData, favoriteDeviceIds, favoriteScenarioIds, favoriteGroupIds, activeHouseholdId);
-            yandexApi.sendFavoritesToTray(trayItems);
+            yandexApi.sendFavoritesToTray(
+                buildTrayMenuItems(userData, favoriteDeviceIds, favoriteScenarioIds, favoriteGroupIds, activeHouseholdId),
+            );
         }
-    }, [appState, userData, favoriteDeviceIds, favoriteScenarioIds, favoriteGroupIds, activeHouseholdId, getTrayMenuItems]);
+    }, [appState, userData, favoriteDeviceIds, favoriteScenarioIds, favoriteGroupIds, activeHouseholdId]);
 
     // --- 4. Tray-эффект (обработка команд из трея) ---
     useEffect(() => {
@@ -249,7 +205,7 @@ function App() {
             }
         });
         return () => { yandexApi.removeTrayCommandListener(); };
-    }, [handleToggleDevice, handleToggleGroup, handleExecuteScenario, token]);
+    }, [handleToggleDevice, handleToggleGroup, handleExecuteScenario]);
 
     // --- 5. Polling-эффект (автосинхронизация) ---
     useEffect(() => {
@@ -265,41 +221,37 @@ function App() {
 
     // --- Рендеринг ---
 
-    // Экран загрузки
+    let screen: React.ReactNode;
     if (appState === AppState.LOADING) {
-        return (
-            <ThemeProvider>
-                <div className="min-h-screen flex items-center justify-center bg-transparent">
-                    <div className="flex flex-col items-center gap-6">
-                        <div className="w-12 h-12 border-4 border-cyan-500 border-t-transparent rounded-full animate-spin"></div>
-                        <p className="text-white/70 animate-pulse">
-                            {retryInfo ? retryInfo.message : 'Загрузка данных...'}
-                        </p>
-                        {retryInfo && (
-                            <>
-                                <p className="text-sm text-amber-600 dark:text-amber-400 text-center">
-                                    Нет соединения. Приложение пытается подключиться...<br/>
-                                    Попытка {retryInfo.attempt} из {retryInfo.maxAttempts}
-                                </p>
-                                <button
-                                    onClick={handleCancelRetry}
-                                    className="px-6 py-2 bg-red-600 hover:bg-red-700 dark:bg-red-700 dark:hover:bg-red-800 text-white rounded-lg transition-colors font-medium text-sm"
-                                >
-                                    Отменить
-                                </button>
-                            </>
-                        )}
-                    </div>
-                    <NotificationToast notification={notification} onClose={clearNotification} />
+        // Экран загрузки
+        screen = (
+            <div className="min-h-screen flex items-center justify-center bg-transparent">
+                <div className="flex flex-col items-center gap-6">
+                    <div className="w-12 h-12 border-4 border-cyan-500 border-t-transparent rounded-full animate-spin"></div>
+                    <p className="text-white/70 animate-pulse">
+                        {retryInfo ? retryInfo.message : 'Загрузка данных...'}
+                    </p>
+                    {retryInfo && (
+                        <>
+                            <p className="text-sm text-amber-600 dark:text-amber-400 text-center">
+                                Нет соединения. Приложение пытается подключиться...<br/>
+                                Попытка {retryInfo.attempt} из {retryInfo.maxAttempts}
+                            </p>
+                            <button
+                                onClick={handleLogout}
+                                className="px-6 py-2 bg-red-600 hover:bg-red-700 dark:bg-red-700 dark:hover:bg-red-800 text-white rounded-lg transition-colors font-medium text-sm"
+                            >
+                                Отменить
+                            </button>
+                        </>
+                    )}
                 </div>
-            </ThemeProvider>
+            </div>
         );
-    }
-
-    // Основная панель
-    if (appState === AppState.DASHBOARD && userData) {
-        return (
-            <ThemeProvider>
+    } else if (appState === AppState.DASHBOARD && userData) {
+        // Основная панель
+        screen = (
+            <>
                 <DashboardContext.Provider value={{
                     data: userData,
                     households: userData.households as YandexHousehold[],
@@ -346,19 +298,16 @@ function App() {
                     onClose={handleQrAuthClose}
                     onSuccess={handleQrAuthSuccess}
                 />
-                <NotificationToast notification={notification} onClose={clearNotification} />
-            </ThemeProvider>
+            </>
         );
+    } else {
+        // Экран авторизации (по умолчанию)
+        screen = <TokenInput onTokenSubmit={handleTokenSubmit} isLoading={false} error={errorMsg} />;
     }
 
-    // Экран авторизации (по умолчанию)
     return (
         <ThemeProvider>
-            <TokenInput
-                onTokenSubmit={handleTokenSubmit}
-                isLoading={false}
-                error={errorMsg}
-            />
+            {screen}
             <NotificationToast notification={notification} onClose={clearNotification} />
         </ThemeProvider>
     );

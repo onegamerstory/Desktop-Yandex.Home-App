@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { YandexDevice } from '../../types/index';
 import {
-  getIconForDevice, getDeviceTint, isCameraDevice, isAlwaysOnDevice, isCameraPrivacyModeEnabled,
+  getIconForDevice, getDeviceTint, getOnOffCapability, isCameraDevice, isAlwaysOnDevice, isCameraPrivacyModeEnabled,
   hasDeviceSettings, isThermostatType, isFanType, extractSensorProperties, formatSensorProperty,
   SensorPropertyEntry, SensorDisplayConfig,
 } from '../../constants';
@@ -77,7 +77,7 @@ export const DeviceCard: React.FC<DeviceCardProps> = ({ device, onToggle, isFavo
   const [loading, setLoading] = useState(false);
 
   const isCamera = isCameraDevice(device);
-  const onOffCapability = device.capabilities.find(c => c.type === 'devices.capabilities.on_off');
+  const onOffCapability = getOnOffCapability(device);
   const isToggleable = !!onOffCapability;
   const isOn = onOffCapability?.state?.value === true;
   const isActive = (isToggleable && isOn) || isCamera || (!isToggleable && isAlwaysOnDevice(device));

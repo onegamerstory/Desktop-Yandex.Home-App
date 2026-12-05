@@ -1,8 +1,9 @@
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { YandexDevice, YandexGroup, YandexModeAction } from '../types/index';
 import { buildLightActionGroups, LightActionRequest, LightActionSettings } from '../utils/deviceActions';
 import { isSensorDevice, isCameraDevice, isLightDevice, isLightGroup, isFanType, isThermostatType } from '../constants/deviceTypes';
-import { SensorDisplayConfig } from '../components/modals/SensorSettingsModal';
+import { SensorDisplayConfig } from '../constants/sensors';
+import { householdStorageKey, readStoredJson, SENSOR_DISPLAY_CONFIG_KEY, writeStoredJson } from '../utils/storage';
 
 // ---- Types ----
 
@@ -86,42 +87,48 @@ export interface UseDashboardStateReturn {
     openGroupSettings: (group: YandexGroup, devices: YandexDevice[]) => void;
 }
 
-// ---- Helpers (localStorage) ----
+// ---- Helpers ----
 
-function getStorageKey(baseKey: string, householdId: string | null): string {
-    if (!householdId) return baseKey;
-    return `${baseKey}:household:${householdId}`;
+type Updater<T> = T | ((prev: T) => T);
+
+/** State persisted in localStorage per household; reloaded when the household changes. */
+function useHouseholdStorage<T>(baseKey: string, householdId: string | null, fallback: T) {
+    const key = householdStorageKey(baseKey, householdId);
+    const fallbackRef = useRef(fallback);
+    const [value, setValue] = useState<T>(() => readStoredJson(key, fallback));
+
+    useEffect(() => {
+        setValue(readStoredJson(key, fallbackRef.current));
+    }, [key]);
+
+    const update = useCallback((next: Updater<T>) => {
+        setValue(prev => {
+            const resolved = typeof next === 'function' ? (next as (prev: T) => T)(prev) : next;
+            writeStoredJson(key, resolved);
+            return resolved;
+        });
+    }, [key]);
+
+    return [value, update] as const;
 }
 
-function loadCollapseState(baseKey: string, householdId: string | null, defaultValue: boolean): boolean {
-    try {
-        const key = getStorageKey(baseKey, householdId);
-        const stored = localStorage.getItem(key);
-        return stored !== null ? JSON.parse(stored) : defaultValue;
-    } catch { return defaultValue; }
+/** A persisted collapse flag with its toggle. */
+function useCollapseFlag(baseKey: string, householdId: string | null) {
+    const [collapsed, setCollapsed] = useHouseholdStorage(baseKey, householdId, false);
+    const toggle = useCallback(() => setCollapsed(prev => !prev), [setCollapsed]);
+    return [collapsed, toggle] as const;
 }
 
-function saveCollapseState(baseKey: string, householdId: string | null, value: boolean): void {
-    try {
-        const key = getStorageKey(baseKey, householdId);
-        localStorage.setItem(key, JSON.stringify(value));
-    } catch (e) { console.error(e); }
+/** The entity a settings sheet is open for, with open/close callbacks. */
+function useSelection<T>() {
+    const [selected, setSelected] = useState<T | null>(null);
+    const open = useCallback((item: T) => setSelected(item), []);
+    const close = useCallback(() => setSelected(null), []);
+    return [selected, open, close] as const;
 }
 
-function loadCollapsedRooms(householdId: string | null): Set<string> {
-    try {
-        const key = getStorageKey('dashboard:collapsedRooms', householdId);
-        const stored = localStorage.getItem(key);
-        return stored ? new Set(JSON.parse(stored)) : new Set();
-    } catch { return new Set(); }
-}
-
-function saveCollapsedRooms(householdId: string | null, rooms: Set<string>): void {
-    try {
-        const key = getStorageKey('dashboard:collapsedRooms', householdId);
-        localStorage.setItem(key, JSON.stringify(Array.from(rooms)));
-    } catch (e) { console.error(e); }
-}
+const toggleInList = (list: string[], id: string) =>
+    list.includes(id) ? list.filter(item => item !== id) : [...list, id];
 
 // ---- Hook ----
 
@@ -135,127 +142,72 @@ export function useDashboardState(
     // --- MODAL STATE ---
     const [showConfirmModal, setShowConfirmModal] = useState(false);
     const [showSettingsModal, setShowSettingsModal] = useState(false);
-    const [selectedThermostatDevice, setSelectedThermostatDevice] = useState<YandexDevice | null>(null);
-    const [selectedLightDevice, setSelectedLightDevice] = useState<YandexDevice | null>(null);
-    const [selectedFanDevice, setSelectedFanDevice] = useState<YandexDevice | null>(null);
-    const [selectedLightGroup, setSelectedLightGroup] = useState<YandexGroup | null>(null);
-    const [selectedThermostatGroup, setSelectedThermostatGroup] = useState<YandexGroup | null>(null);
-    const [selectedFanGroup, setSelectedFanGroup] = useState<YandexGroup | null>(null);
-    const [selectedCameraDevice, setSelectedCameraDevice] = useState<YandexDevice | null>(null);
-    const [selectedSensorDevice, setSelectedSensorDevice] = useState<YandexDevice | null>(null);
+    const [selectedThermostatDevice, openThermostatSettings, closeThermostatSettings] = useSelection<YandexDevice>();
+    const [selectedLightDevice, openLightSettings, closeLightSettings] = useSelection<YandexDevice>();
+    const [selectedFanDevice, openFanSettings, closeFanSettings] = useSelection<YandexDevice>();
+    const [selectedLightGroup, openGroupLightSettings, closeLightGroupSettings] = useSelection<YandexGroup>();
+    const [selectedThermostatGroup, openGroupThermostatSettings, closeThermostatGroupSettings] = useSelection<YandexGroup>();
+    const [selectedFanGroup, openGroupFanSettings, closeFanGroupSettings] = useSelection<YandexGroup>();
+    const [selectedCameraDevice, openCameraStream, closeCameraStream] = useSelection<YandexDevice>();
+    const [selectedSensorDevice, openSensorSettings, closeSensorSettings] = useSelection<YandexDevice>();
 
     // --- SENSOR DISPLAY CONFIG ---
-    const loadSensorDisplayConfig = (householdId: string | null): Record<string, SensorDisplayConfig> => {
-        try {
-            const key = getStorageKey('dashboard:sensorDisplayConfig', householdId);
-            const stored = localStorage.getItem(key);
-            return stored ? JSON.parse(stored) : {};
-        } catch { return {}; }
-    };
-
-    const saveSensorDisplayConfig = (householdId: string | null, config: Record<string, SensorDisplayConfig>): void => {
-        try {
-            const key = getStorageKey('dashboard:sensorDisplayConfig', householdId);
-            localStorage.setItem(key, JSON.stringify(config));
-        } catch (e) { console.error(e); }
-    };
-
-    const [sensorDisplayConfig, setSensorDisplayConfigState] = useState<Record<string, SensorDisplayConfig>>(() =>
-        loadSensorDisplayConfig(activeHouseholdId)
-    );
+    const [sensorDisplayConfig, setSensorDisplayConfigState] =
+        useHouseholdStorage<Record<string, SensorDisplayConfig>>(SENSOR_DISPLAY_CONFIG_KEY, activeHouseholdId, {});
 
     const setSensorDisplayConfig = useCallback((deviceId: string, config: SensorDisplayConfig) => {
-        setSensorDisplayConfigState(prev => {
-            const newConfig = { ...prev, [deviceId]: config };
-            saveSensorDisplayConfig(activeHouseholdId, newConfig);
-            return newConfig;
-        });
-    }, [activeHouseholdId]);
+        setSensorDisplayConfigState(prev => ({ ...prev, [deviceId]: config }));
+    }, [setSensorDisplayConfigState]);
 
     // --- COLLAPSE STATE ---
-    const [isScenariosCollapsed, setIsScenariosCollapsed] = useState(() =>
-        loadCollapseState('dashboard:scenariosCollapsed', activeHouseholdId, false)
-    );
-    const [isGroupsCollapsed, setIsGroupsCollapsed] = useState(() =>
-        loadCollapseState('dashboard:groupsCollapsed', activeHouseholdId, false)
-    );
-    const [isDevicesCollapsed, setIsDevicesCollapsed] = useState(() =>
-        loadCollapseState('dashboard:devicesCollapsed', activeHouseholdId, false)
-    );
-    const [collapsedRooms, setCollapsedRooms] = useState<Set<string>>(() =>
-        loadCollapsedRooms(activeHouseholdId)
-    );
-    const [isUnassignedDevicesCollapsed, setIsUnassignedDevicesCollapsed] = useState(() =>
-        loadCollapseState('dashboard:unassignedDevicesCollapsed', activeHouseholdId, false)
-    );
+    const [isScenariosCollapsed, toggleScenarios] = useCollapseFlag('dashboard:scenariosCollapsed', activeHouseholdId);
+    const [isGroupsCollapsed, toggleGroups] = useCollapseFlag('dashboard:groupsCollapsed', activeHouseholdId);
+    const [isDevicesCollapsed, toggleDevices] = useCollapseFlag('dashboard:devicesCollapsed', activeHouseholdId);
+    const [isUnassignedDevicesCollapsed, toggleUnassignedDevices] =
+        useCollapseFlag('dashboard:unassignedDevicesCollapsed', activeHouseholdId);
+    const [collapsedRoomIds, setCollapsedRoomIds] = useHouseholdStorage<string[]>('dashboard:collapsedRooms', activeHouseholdId, []);
+    const collapsedRooms = useMemo(() => new Set(collapsedRoomIds), [collapsedRoomIds]);
+
+    const toggleRoom = useCallback((roomId: string) => {
+        setCollapsedRoomIds(ids => toggleInList(ids, roomId));
+    }, [setCollapsedRoomIds]);
 
     // --- EDIT STATE ---
     const [isEditMode, setIsEditMode] = useState(false);
-
-    const [hiddenCardIds, setHiddenCardIds] = useState<Set<string>>(() => {
-        try {
-            const key = getStorageKey('dashboard:hiddenCardIds', activeHouseholdId);
-            const stored = localStorage.getItem(key);
-            return stored ? new Set(JSON.parse(stored)) : new Set();
-        } catch { return new Set(); }
-    });
-
+    const [hiddenCardIdList, setHiddenCardIdList] = useHouseholdStorage<string[]>('dashboard:hiddenCardIds', activeHouseholdId, []);
+    const hiddenCardIds = useMemo(() => new Set(hiddenCardIdList), [hiddenCardIdList]);
+    /** Pending (unsaved) visibility edits: cardId → should be hidden. */
     const [visibilityChanges, setVisibilityChanges] = useState<Map<string, boolean>>(new Map());
 
-    const saveHiddenCardIds = (householdId: string | null, ids: Set<string>) => {
-        try {
-            const key = getStorageKey('dashboard:hiddenCardIds', householdId);
-            localStorage.setItem(key, JSON.stringify(Array.from(ids)));
-        } catch (e) { console.error(e); }
-    };
+    const getEffectiveWithChanges = useCallback((cardId: string): boolean =>
+        visibilityChanges.get(cardId) ?? hiddenCardIds.has(cardId),
+    [hiddenCardIds, visibilityChanges]);
 
     const toggleEditMode = useCallback(() => {
-        setIsEditMode(prev => {
-            if (prev) {
-                // Exiting edit mode — apply pending changes
-                const newHidden: Set<string> = new Set(hiddenCardIds);
-                visibilityChanges.forEach((shouldHide, cardId) => {
-                    if (shouldHide) newHidden.add(cardId);
-                    else newHidden.delete(cardId);
-                });
-                setHiddenCardIds(newHidden);
-                saveHiddenCardIds(activeHouseholdId, newHidden);
-                setVisibilityChanges(new Map());
-            }
-            return !prev;
-        });
-    }, [hiddenCardIds, visibilityChanges, activeHouseholdId]);
-
-    const getEffectiveWithChanges = useCallback((cardId: string): boolean => {
-        const baseHidden = hiddenCardIds.has(cardId);
-        if (visibilityChanges.has(cardId)) return visibilityChanges.get(cardId)!;
-        return baseHidden;
-    }, [hiddenCardIds, visibilityChanges]);
+        if (isEditMode) {
+            // Exiting edit mode — apply pending changes
+            const nextHidden = new Set(hiddenCardIds);
+            visibilityChanges.forEach((shouldHide, cardId) => {
+                if (shouldHide) nextHidden.add(cardId);
+                else nextHidden.delete(cardId);
+            });
+            setHiddenCardIdList(Array.from(nextHidden));
+            setVisibilityChanges(new Map());
+        }
+        setIsEditMode(!isEditMode);
+    }, [isEditMode, hiddenCardIds, visibilityChanges, setHiddenCardIdList]);
 
     const toggleCardVisibility = useCallback((cardId: string) => {
-        setVisibilityChanges(prev => {
-            const newChanges = new Map(prev);
-            const currentEffective = hiddenCardIds.has(cardId);
-            const pending = prev.get(cardId);
-            const effective = pending !== undefined ? pending : currentEffective;
-            newChanges.set(cardId, !effective);
-            return newChanges;
-        });
+        setVisibilityChanges(prev => new Map(prev).set(cardId, !(prev.get(cardId) ?? hiddenCardIds.has(cardId))));
     }, [hiddenCardIds]);
 
-    const getEffectiveHidden = useCallback((cardId: string): boolean => {
-        if (isEditMode) return false;
-        return hiddenCardIds.has(cardId);
-    }, [isEditMode, hiddenCardIds]);
+    const getEffectiveHidden = useCallback((cardId: string): boolean =>
+        !isEditMode && hiddenCardIds.has(cardId),
+    [isEditMode, hiddenCardIds]);
 
-    const getIconHiddenState = useCallback((cardId: string): boolean => {
-        if (isEditMode) {
-            const baseHidden = hiddenCardIds.has(cardId);
-            if (visibilityChanges.has(cardId)) return visibilityChanges.get(cardId)!;
-            return baseHidden;
-        }
-        return hiddenCardIds.has(cardId);
-    }, [isEditMode, hiddenCardIds, visibilityChanges]);
+    const getIconHiddenState = useCallback((cardId: string): boolean =>
+        isEditMode ? getEffectiveWithChanges(cardId) : hiddenCardIds.has(cardId),
+    [isEditMode, getEffectiveWithChanges, hiddenCardIds]);
 
     // --- EFFECT: сброс edit mode при смене вида ---
     useEffect(() => {
@@ -264,140 +216,16 @@ export function useDashboardState(
         }
     }, [activeSidebarView]);
 
-    // --- EFFECT: загрузка collapse state при смене household ---
+    // --- EFFECT: несохранённые правки видимости не переносятся в другой дом ---
     useEffect(() => {
-        setIsScenariosCollapsed(loadCollapseState('dashboard:scenariosCollapsed', activeHouseholdId, false));
-        setIsGroupsCollapsed(loadCollapseState('dashboard:groupsCollapsed', activeHouseholdId, false));
-        setIsDevicesCollapsed(loadCollapseState('dashboard:devicesCollapsed', activeHouseholdId, false));
-        setCollapsedRooms(loadCollapsedRooms(activeHouseholdId));
-        setIsUnassignedDevicesCollapsed(loadCollapseState('dashboard:unassignedDevicesCollapsed', activeHouseholdId, false));
-        try {
-            const key = getStorageKey('dashboard:hiddenCardIds', activeHouseholdId);
-            const stored = localStorage.getItem(key);
-            setHiddenCardIds(stored ? new Set(JSON.parse(stored)) : new Set());
-        } catch { setHiddenCardIds(new Set()); }
         setVisibilityChanges(new Map());
-        setSensorDisplayConfigState(loadSensorDisplayConfig(activeHouseholdId));
     }, [activeHouseholdId]);
 
-    // --- Collapse toggle handlers ---
-    const toggleScenarios = useCallback(() => {
-        setIsScenariosCollapsed(prev => {
-            const newValue = !prev;
-            saveCollapseState('dashboard:scenariosCollapsed', activeHouseholdId, newValue);
-            return newValue;
-        });
-    }, [activeHouseholdId]);
-
-    const toggleGroups = useCallback(() => {
-        setIsGroupsCollapsed(prev => {
-            const newValue = !prev;
-            saveCollapseState('dashboard:groupsCollapsed', activeHouseholdId, newValue);
-            return newValue;
-        });
-    }, [activeHouseholdId]);
-
-    const toggleDevices = useCallback(() => {
-        setIsDevicesCollapsed(prev => {
-            const newValue = !prev;
-            saveCollapseState('dashboard:devicesCollapsed', activeHouseholdId, newValue);
-            return newValue;
-        });
-    }, [activeHouseholdId]);
-
-    const toggleRoom = useCallback((roomId: string) => {
-        setCollapsedRooms(prev => {
-            const newCollapsedRooms: Set<string> = new Set(prev);
-            if (newCollapsedRooms.has(roomId)) newCollapsedRooms.delete(roomId);
-            else newCollapsedRooms.add(roomId);
-            saveCollapsedRooms(activeHouseholdId, newCollapsedRooms);
-            return newCollapsedRooms;
-        });
-    }, [activeHouseholdId]);
-
-    const toggleUnassignedDevices = useCallback(() => {
-        setIsUnassignedDevicesCollapsed(prev => {
-            const newValue = !prev;
-            saveCollapseState('dashboard:unassignedDevicesCollapsed', activeHouseholdId, newValue);
-            return newValue;
-        });
-    }, [activeHouseholdId]);
-
-    // --- Modal open/close handlers ---
-    const openThermostatSettings = useCallback((device: YandexDevice) => {
-        setSelectedThermostatDevice(device);
-    }, []);
-
-    const closeThermostatSettings = useCallback(() => {
-        setSelectedThermostatDevice(null);
-    }, []);
-
-    const openLightSettings = useCallback((device: YandexDevice) => {
-        setSelectedLightDevice(device);
-    }, []);
-
-    const closeLightSettings = useCallback(() => {
-        setSelectedLightDevice(null);
-    }, []);
-
-    const openFanSettings = useCallback((device: YandexDevice) => {
-        setSelectedFanDevice(device);
-    }, []);
-
-    const closeFanSettings = useCallback(() => {
-        setSelectedFanDevice(null);
-    }, []);
-
-    const openGroupLightSettings = useCallback((group: YandexGroup) => {
-        setSelectedLightGroup(group);
-    }, []);
-
-    const closeLightGroupSettings = useCallback(() => {
-        setSelectedLightGroup(null);
-    }, []);
-
-    const openGroupThermostatSettings = useCallback((group: YandexGroup) => {
-        setSelectedThermostatGroup(group);
-    }, []);
-
-    const closeThermostatGroupSettings = useCallback(() => {
-        setSelectedThermostatGroup(null);
-    }, []);
-
-    const openGroupFanSettings = useCallback((group: YandexGroup) => {
-        setSelectedFanGroup(group);
-    }, []);
-
-    const closeFanGroupSettings = useCallback(() => {
-        setSelectedFanGroup(null);
-    }, []);
-
-    const openCameraStream = useCallback((device: YandexDevice) => {
-        setSelectedCameraDevice(device);
-    }, []);
-
-    const closeCameraStream = useCallback(() => {
-        setSelectedCameraDevice(null);
-    }, []);
-
-    const openSensorSettings = useCallback((device: YandexDevice) => {
-        setSelectedSensorDevice(device);
-    }, []);
-
-    const closeSensorSettings = useCallback(() => {
-        setSelectedSensorDevice(null);
-    }, []);
-
+    // --- Settings routing ---
     const handleOpenDeviceSettings = useCallback((device: YandexDevice) => {
-        if (isCameraDevice(device)) {
-            openCameraStream(device);
-            return;
-        }
-        if (isSensorDevice(device)) {
-            openSensorSettings(device);
-            return;
-        }
-        if (isLightDevice(device.type)) openLightSettings(device);
+        if (isCameraDevice(device)) openCameraStream(device);
+        else if (isSensorDevice(device)) openSensorSettings(device);
+        else if (isLightDevice(device.type)) openLightSettings(device);
         else if (isFanType(device.type)) openFanSettings(device);
         else openThermostatSettings(device);
     }, [openCameraStream, openLightSettings, openFanSettings, openThermostatSettings, openSensorSettings]);
@@ -413,6 +241,16 @@ export function useDashboardState(
 
     // --- Apply handlers ---
 
+    const getGroupDevices = useCallback((group: YandexGroup | null) =>
+        group ? data.devices.filter(d => group.devices.includes(d.id)) : [],
+    [data.devices]);
+
+    /** Sends the same mode actions to every device of a group in parallel. */
+    const setGroupMode = useCallback(async (group: YandexGroup | null, modeActions: YandexModeAction[], turnOn: boolean) => {
+        if (modeActions.length === 0) return;
+        await Promise.all(getGroupDevices(group).map(device => onSetDeviceMode(device.id, modeActions, turnOn)));
+    }, [getGroupDevices, onSetDeviceMode]);
+
     const handleApplyThermostatSettings = useCallback(async (modeActions: YandexModeAction[]) => {
         if (!selectedThermostatDevice) return;
         await onSetDeviceMode(selectedThermostatDevice.id, modeActions, true);
@@ -427,25 +265,16 @@ export function useDashboardState(
     }, [selectedLightDevice, onSetLightSettings]);
 
     const handleApplyGroupLightBrightness = useCallback(async (settings: LightActionSettings) => {
-        if (!selectedLightGroup) return;
-        const groupDevices = data.devices.filter(d => selectedLightGroup.devices.includes(d.id));
-        if (groupDevices.length === 0) return;
+        const groupDevices = getGroupDevices(selectedLightGroup);
         const actionGroups = buildLightActionGroups(settings);
-        if (actionGroups.length > 0) {
-            const requests = groupDevices.map(device => ({ deviceId: device.id, actionGroups }));
-            await onSetLightSettings(requests, true);
+        if (groupDevices.length > 0 && actionGroups.length > 0) {
+            await onSetLightSettings(groupDevices.map(device => ({ deviceId: device.id, actionGroups })), true);
         }
-    }, [selectedLightGroup, data.devices, onSetLightSettings]);
+    }, [selectedLightGroup, getGroupDevices, onSetLightSettings]);
 
     const handleApplyGroupThermostatSettings = useCallback(async (modeActions: Array<{ instance: string; value: string }>) => {
-        if (!selectedThermostatGroup) return;
-        const groupDevices = data.devices.filter(d => selectedThermostatGroup.devices.includes(d.id));
-        if (groupDevices.length === 0) return;
-        const updatePromises = groupDevices.map(async (device) => {
-            if (modeActions.length > 0) await onSetDeviceMode(device.id, modeActions as YandexModeAction[], true);
-        });
-        await Promise.all(updatePromises);
-    }, [selectedThermostatGroup, data.devices, onSetDeviceMode]);
+        await setGroupMode(selectedThermostatGroup, modeActions as YandexModeAction[], true);
+    }, [selectedThermostatGroup, setGroupMode]);
 
     const handleApplyFanSettings = useCallback(async (modeActions: Array<{ instance: string; value: any; type?: string }>, turnOn: boolean = false) => {
         if (!selectedFanDevice) return;
@@ -453,20 +282,8 @@ export function useDashboardState(
     }, [selectedFanDevice, onSetDeviceMode]);
 
     const handleApplyGroupFanSettings = useCallback(async (modeActions: Array<{ instance: string; value: any; type?: string }>, turnOn: boolean = false) => {
-        if (!selectedFanGroup) return;
-        const groupDevices = data.devices.filter(d => selectedFanGroup.devices.includes(d.id));
-        if (groupDevices.length === 0) return;
-        const updatePromises = groupDevices.map(async (device) => {
-            if (modeActions.length > 0) await onSetDeviceMode(device.id, modeActions as YandexModeAction[], turnOn);
-        });
-        await Promise.all(updatePromises);
-    }, [selectedFanGroup, data.devices, onSetDeviceMode]);
-
-    // --- EFFECT: авто-скрытие сценариев если их нет ---
-    // Note: activeScenarios length check needs to be passed from Dashboard's computed data.
-    // This is a placeholder that will be called from Dashboard with the right value.
-    // The actual invocation will happen in Dashboard via a separate effect using this hook's
-    // setIsScenariosCollapsed and saveCollapseState directly if needed.
+        await setGroupMode(selectedFanGroup, modeActions as YandexModeAction[], turnOn);
+    }, [selectedFanGroup, setGroupMode]);
 
     return {
         // Modal

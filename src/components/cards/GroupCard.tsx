@@ -1,7 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { YandexGroup, YandexDevice } from '../../types/index';
 import { DeviceCardAdapter } from './DeviceCardAdapter';
-import { isLightDevice, isThermostatType, isFanType } from '../../constants';
+import { areAllPoweredOn, getOnOffCapability, isLightDevice, isThermostatType, isFanType } from '../../constants';
 import type { SensorDisplayConfig } from '../../constants';
 import { Loader2, Power, ChevronDown, Settings, Star, LayoutGrid } from 'lucide-react';
 
@@ -57,33 +57,17 @@ export const GroupCard: React.FC<GroupCardProps> = ({
         isThermostatGroup: false,
         isFanGroup: false,
         groupIsOn: false,
-        hasOnOffCapability: group.capabilities.some(c => c.type === 'devices.capabilities.on_off'),
+        hasOnOffCapability: Boolean(getOnOffCapability(group)),
         visibleDevices: [] as YandexDevice[],
       };
     }
 
-    let isLight = true, isThermostat = true, isFan = true;
-    let onCount = 0, totalOnOff = 0;
-
-    for (const d of groupDevices) {
-      if (!isLightDevice(d.type)) isLight = false;
-      if (!isThermostatType(d.type)) isThermostat = false;
-      if (!isFanType(d.type)) isFan = false;
-      const onOffCap = d.capabilities.find(c => c.type === 'devices.capabilities.on_off');
-      if (onOffCap) {
-        totalOnOff++;
-        if (onOffCap.state?.value === true) onCount++;
-      }
-    }
-
-    const onOffCap = group.capabilities.find(c => c.type === 'devices.capabilities.on_off');
-
     return {
-      isLightGroup: isLight,
-      isThermostatGroup: isThermostat,
-      isFanGroup: isFan,
-      groupIsOn: totalOnOff > 0 && onCount === totalOnOff,
-      hasOnOffCapability: !!onOffCap,
+      isLightGroup: groupDevices.every(d => isLightDevice(d.type)),
+      isThermostatGroup: groupDevices.every(d => isThermostatType(d.type)),
+      isFanGroup: groupDevices.every(d => isFanType(d.type)),
+      groupIsOn: areAllPoweredOn(groupDevices),
+      hasOnOffCapability: Boolean(getOnOffCapability(group)),
       visibleDevices: groupDevices.filter(d => !getEffectiveHidden(`device_${d.id}`)),
     };
   }, [groupDevices, group.capabilities, getEffectiveHidden]);

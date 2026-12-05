@@ -21,58 +21,37 @@ export function useDeviceActions(
     refreshDashboardData: (apiToken: string, silent?: boolean) => Promise<void>,
     requestXTokenAuth: () => Promise<boolean>
 ): UseDeviceActionsReturn {
-    const handleToggleDevice = useCallback(async (deviceId: string, currentState: boolean) => {
-        if (!token || !userData) return;
-        const newState = !currentState;
+    /** Runs an API action, then refreshes the dashboard; errors are shown and rethrown. */
+    const runAction = useCallback(async (action: (apiToken: string) => Promise<void>, successMessage?: string) => {
+        if (!token) return;
         try {
-            await toggleDevice(token, deviceId, newState);
-            // Оптимистичное обновление делает setUserData, но у нас нет доступа к setUserData здесь
-            // Пока оставим refreshDashboardData
-            refreshDashboardData(token);
+            await action(token);
+            if (successMessage) showNotification(successMessage, 'success');
+            void refreshDashboardData(token);
         } catch (err) {
             showNotification(`Ошибка: ${cleanErrorMessage(err)}`, 'error');
             throw err;
         }
-    }, [token, userData, refreshDashboardData, showNotification]);
+    }, [token, refreshDashboardData, showNotification]);
+
+    const handleToggleDevice = useCallback(async (deviceId: string, currentState: boolean) => {
+        if (!userData) return;
+        await runAction(apiToken => toggleDevice(apiToken, deviceId, !currentState));
+    }, [userData, runAction]);
 
     const handleToggleGroup = useCallback(async (groupId: string, currentState: boolean) => {
-        if (!token || !userData) return;
-        const newState = !currentState;
-        const group = userData.groups.find(g => g.id === groupId);
-        const deviceIds = group?.devices || [];
-        try {
-            await toggleGroup(token, groupId, deviceIds, newState);
-            refreshDashboardData(token);
-            showNotification('Группа успешно переключена', 'success');
-        } catch (err) {
-            showNotification(`Ошибка: ${cleanErrorMessage(err)}`, 'error');
-            throw err;
-        }
-    }, [token, userData, refreshDashboardData, showNotification]);
+        if (!userData) return;
+        const deviceIds = userData.groups.find(g => g.id === groupId)?.devices ?? [];
+        await runAction(apiToken => toggleGroup(apiToken, groupId, deviceIds, !currentState), 'Группа успешно переключена');
+    }, [userData, runAction]);
 
     const handleExecuteScenario = useCallback(async (scenarioId: string) => {
-        if (!token) return;
-        try {
-            await executeScenario(token, scenarioId);
-            showNotification('Сценарий успешно запущен', 'success');
-            refreshDashboardData(token);
-        } catch (err) {
-            showNotification(`Ошибка: ${cleanErrorMessage(err)}`, 'error');
-            throw err;
-        }
-    }, [token, refreshDashboardData, showNotification]);
+        await runAction(apiToken => executeScenario(apiToken, scenarioId), 'Сценарий успешно запущен');
+    }, [runAction]);
 
     const handleSetDeviceMode = useCallback(async (deviceId: string, modeActions: YandexModeAction[], turnOn: boolean = false) => {
-        if (!token) return;
-        try {
-            await setDeviceMode(token, deviceId, modeActions, turnOn);
-            showNotification('Настройки успешно применены', 'success');
-            refreshDashboardData(token);
-        } catch (err) {
-            showNotification(`Ошибка: ${cleanErrorMessage(err)}`, 'error');
-            throw err;
-        }
-    }, [token, refreshDashboardData, showNotification]);
+        await runAction(apiToken => setDeviceMode(apiToken, deviceId, modeActions, turnOn), 'Настройки успешно применены');
+    }, [runAction]);
 
     const handleSetLightSettings = useCallback(async (requests: LightActionRequest[], turnOn: boolean = false) => {
         if (!token) return;

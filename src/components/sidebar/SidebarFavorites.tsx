@@ -1,7 +1,7 @@
 import React, { useMemo } from 'react';
 import { YandexDevice } from '../../types/index';
 import { LayoutGrid } from 'lucide-react';
-import { getIconForScenario, getIconForDevice, getDeviceTint, isCameraDevice, isSensorDevice } from '../../constants';
+import { getIconForScenario, getIconForDevice, getDeviceTint, isCameraDevice, isPoweredOn, isSensorDevice } from '../../constants';
 import { SidebarSection, SidebarActionItem, SIDEBAR_COLORS } from './SidebarSection';
 import { useDashboardContext } from '../../contexts/DashboardContext';
 import { useHomeData } from '../../hooks/useHomeData';
@@ -49,9 +49,6 @@ export const SidebarFavorites: React.FC<SidebarFavoritesProps> = ({
     const hasFavorites = favoriteScenarios.length > 0 || favoriteDevices.length > 0 || favoriteGroups.length > 0;
     if (!hasFavorites) return null;
 
-    const isDeviceOn = (capabilities: YandexDevice['capabilities']) =>
-        capabilities?.find(c => c.type === 'devices.capabilities.on_off')?.state?.value === true;
-
     const deviceItem = (d: YandexDevice) => (
         <SidebarActionItem
             key={d.id}
@@ -64,7 +61,7 @@ export const SidebarFavorites: React.FC<SidebarFavoritesProps> = ({
                     onOpenCameraStream(d);
                     return;
                 }
-                await ctx.onToggleDevice(d.id, isDeviceOn(d.capabilities));
+                await ctx.onToggleDevice(d.id, isPoweredOn(d));
             })}
             isFavorite
             onToggleFavorite={() => ctx.onToggleDeviceFavorite(d.id)}
@@ -94,7 +91,7 @@ export const SidebarFavorites: React.FC<SidebarFavoritesProps> = ({
                     icon={<LayoutGrid />}
                     color={SIDEBAR_COLORS.group}
                     loading={loadingItems[`group:${g.id}`]}
-                    onClick={withLoading(`group:${g.id}`, () => ctx.onToggleGroup(g.id, isDeviceOn(g.capabilities)))}
+                    onClick={withLoading(`group:${g.id}`, () => ctx.onToggleGroup(g.id, isPoweredOn(g)))}
                     isFavorite
                     onToggleFavorite={() => ctx.onToggleGroupFavorite(g.id)}
                 />

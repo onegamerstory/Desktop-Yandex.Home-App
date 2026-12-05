@@ -73,7 +73,9 @@ const withRetry = async (asyncFn, onRetryAttempt = null) => {
             }
             
             const delay = getRetryDelay(attempt);
-            console.log(`Попытка ${attempt} из ${RETRY_CONFIG.MAX_ATTEMPTS} не удалась. Повтор через ${delay / 1000} сек...`, error);
+            // Node fetch hides the real reason (ENOTFOUND, ECONNRESET, UND_ERR_CONNECT_TIMEOUT, cert errors…) in `cause`
+            const reason = error.cause?.code || error.cause?.message || error.code || error.message;
+            console.log(`Попытка ${attempt} из ${RETRY_CONFIG.MAX_ATTEMPTS} не удалась (${reason}). Повтор через ${delay / 1000} сек...`);
             
             // Ждем перед следующей попыткой
             await new Promise(resolve => setTimeout(resolve, delay));
