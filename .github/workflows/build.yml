@@ -25,7 +25,8 @@ jobs:
           - os: macos-15
             name: macos-arm64
             build_args: --mac dmg --arm64
-          - os: ubuntu-latest
+          # Pinned: ubuntu-latest moved to a newer image where rpmbuild fails on fpm's spec
+          - os: ubuntu-24.04
             name: linux
             build_args: --linux
           - os: windows-latest

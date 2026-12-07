@@ -105,6 +105,11 @@
       "desktop": {
         "StartupWMClass": "yandex-smart-home-control"
       }
+    },
+    "rpm": {
+      "fpm": [
+        "--rpm-rpmbuild-define=_build_id_links none"
+      ]
     }
   }
 }
